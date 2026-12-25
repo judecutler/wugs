@@ -1382,6 +1382,10 @@ def main():
             ln.locator(".ln-where").select_option("last")
             if "ro" not in ln.locator(".ln-table tbody tr").first.inner_text():
                 failures.append("Line positions: «ro» was not found to end lines")
+            ln.locator(".ln-echoes summary").click()
+            ln.locator(".ln-echo-table tbody tr").nth(9).wait_for()
+            ln.locator(".ln-echo-copy").scroll_into_view_if_needed()
+            run.shot("state-echoes", run.page.locator(".panel-lines"))
             # Totals: invented accounts whose lists end in their sum, one of them with a slip.
             run.page.evaluate("async () => { window.__WUGS_LINES__ = false; window.__WUGS_TOTALS__ = true; await (await import('/src/store.ts')).refreshAll(); }")
             run.front("totals", "Totals")
