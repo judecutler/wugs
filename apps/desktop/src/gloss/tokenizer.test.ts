@@ -59,3 +59,7 @@ test("tone digits and numerals are word material", () => {
 test("a script without spaces comes back as one word", () => {
   assert.deepEqual(forms("私は犬を見た"), ["私は犬を見た"]);
 });
+
+test("a sign nobody can read stays in its word, and Braille is writing", () => {
+  assert.deepEqual(forms("da\ufffd, \ufffdin (\u2801\u2803)."), ["da\ufffd", "\ufffdin", "\u2801\u2803"]);
+});

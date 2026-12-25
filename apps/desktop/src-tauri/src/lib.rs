@@ -91,6 +91,7 @@ pub mod sentence;
 pub mod notes_overview;
 pub mod growth;
 pub mod wordsketch;
+pub mod ivtff;
 pub mod readings;
 pub mod soundchanges;
 pub mod audacity;

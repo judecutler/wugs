@@ -15,7 +15,9 @@ export type Word = {
 const MARKERS = new Set(["-", "=", "~", "<", ">"]);
 // IPA tone letters and other modifier symbols are Sk, not letters, but they spell words.
 const MODIFIER_SYMBOL = /^[\u02b0-\u02ff\ua700-\ua71f]$/u;
-const WORD_CHAR = /^[\p{L}\p{M}\p{N}]$/u;
+// Braille is writing though Unicode files it under symbols, and U+FFFD is a sign that is there but
+// cannot be read: dropped from an edge, it would leave a damaged word looking whole.
+const WORD_CHAR = /^[\p{L}\p{M}\p{N}\u2800-\u28ff\ufffd]$/u;
 const APOSTROPHES = new Set(["'", "\u2019"]);
 const QUOTE_CLOSE = APOSTROPHES;
 

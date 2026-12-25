@@ -45,6 +45,8 @@ pub enum Format {
     Subtitles { vtt: bool },
     /// An Audacity label track (`.txt`, `start<TAB>end<TAB>label`; `audacity`).
     Audacity,
+    /// A Voynich transliteration (`#=IVTFF` first; `ivtff`): a text per page.
+    Ivtff,
     /// CHAT (`.cha`), CLAN's format and the TalkBank corpora's (`chat`).
     Chat,
     /// An EXMARaLDA basic transcription (`.exb`; `exmaralda`).
@@ -93,7 +95,7 @@ impl Format {
             Format::Conllu => "conllu",
             Format::Tei | Format::Pangloss | Format::TeiLex0 => "xml",
             Format::Vertical => "vert",
-            Format::AntConc | Format::Audacity => "txt",
+            Format::AntConc | Format::Audacity | Format::Ivtff => "txt",
             Format::Subtitles { vtt: false } => "srt",
             Format::Subtitles { vtt: true } => "vtt",
             Format::Chat => "cha",
@@ -117,6 +119,7 @@ impl Format {
             Format::Vertical => "CWB vertical",
             Format::AntConc => "AntConc tagged text",
             Format::Audacity => "Audacity labels",
+            Format::Ivtff => "IVTFF transliteration",
             Format::Subtitles { vtt: false } => "SubRip subtitles",
             Format::Subtitles { vtt: true } => "WebVTT subtitles",
             Format::Chat => "CHAT transcript",
@@ -178,6 +181,9 @@ pub fn detect(path: &Path, bytes: &[u8]) -> Option<Format> {
         Some(Format::Toolbox)
     } else if head.starts_with("File type = \"ooTextFile\"") {
         Some(Format::TextGrid)
+    } else if crate::ivtff::is_ivtff(head) {
+        // A Voynich transliteration, whatever its extension (`.txt`, `.ivt`).
+        Some(Format::Ivtff)
     } else if ext == "xml" && (head.contains("<TEI") || head.contains("<teiCorpus")) {
         Some(Format::Tei)
     } else if ext == "txt" && crate::plaintext::sentence_list(whole_lines(&sniff(&bytes[..bytes.len().min(1 << 16)]), bytes.len() > 1 << 16)).is_some() {
@@ -252,7 +258,7 @@ pub(crate) fn same_text(p: &wugs_core::Project, title: &str, units: &[String]) -
 }
 
 /// Which of these texts (already found by title) holds exactly these units.
-fn same_text_among(p: &wugs_core::Project, candidates: &[String], units: &[String]) -> Result<Option<String>, String> {
+pub(crate) fn same_text_among(p: &wugs_core::Project, candidates: &[String], units: &[String]) -> Result<Option<String>, String> {
     let (_, transcription) = crate::concordance::corpus_tiers(p)?;
     for t in candidates.iter().cloned() {
         if p.proj.is_tombstoned(&t)? {
@@ -380,7 +386,7 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
     let stem = named.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Imported".into());
     let input = match format {
         // Plain text is read as strictly as XML: a damaged file is refused, never garbled.
-        Format::Elan | Format::FlexText | Format::Lift | Format::PlainText | Format::GlossedExamples | Format::Conllu | Format::Tei | Format::Subtitles { .. } | Format::Audacity | Format::Chat | Format::Exmaralda => decode_xml(&bytes, file_name)?,
+        Format::Elan | Format::FlexText | Format::Lift | Format::PlainText | Format::GlossedExamples | Format::Conllu | Format::Tei | Format::Subtitles { .. } | Format::Audacity | Format::Ivtff | Format::Chat | Format::Exmaralda => decode_xml(&bytes, file_name)?,
         Format::Vertical | Format::AntConc | Format::Pangloss | Format::TeiLex0 => return Err(format!("{} is written by wugs, not read", format.name())),
         // Praat and Toolbox write Latin-1 as well as UTF-8 and UTF-16, and so
         // does Excel's ordinary "CSV" (Windows-1252, read as Latin-1).
@@ -552,6 +558,11 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
                 lines.push("Pick the recording in the Timeline (or the Media panel) to hear it.".into());
                 (Some(text), false)
             }
+        }
+        Format::Ivtff => {
+            let (text, mut report) = crate::ivtff::import(p, input, &stem).map_err(|e| format!("{file_name}: {e}"))?;
+            lines.append(&mut report);
+            (text, false)
         }
         Format::Chat => {
             let (text, mut report) = crate::chat::import(p, input, &stem).map_err(|e| format!("{file_name}: {e}"))?;
@@ -1130,6 +1141,7 @@ pub fn export_text(s: &mut Session, text_id: &str, format: Format, folder: &Path
             let segments = one_track(p, text_id, &mut notes, "A table")?;
             crate::table_text::export(p, &segments)?
         }
+        Format::Ivtff => return Err("an IVTFF file is read, not written; plain text keeps a line per segment".into()),
         Format::GlossedExamples => return Err("use Glossed examples for, which writes them for Word, LaTeX or plain text".into()),
         Format::Audacity => {
             let segments = one_track(p, text_id, &mut notes, "Audacity labels")?;
@@ -2154,6 +2166,7 @@ mod tests {
         assert_eq!(detect(Path::new("story.txt"), b"Kesi mopa toru.\tThe dog came home.\nToru mopa.\tIt ran.\n"), Some(Format::PlainText), "sentence-tab-translation lines are a story");
         assert_eq!(windows_1252("\u{93}Caf\u{e9}\u{94} \u{85} \u{80}".into(), b"\x93Caf\xe9\x94 \x85 \x80"), "\u{201c}Café\u{201d} … €");
         assert_eq!(detect(Path::new("notes.md"), b"hello"), None);
+        assert_eq!(detect(Path::new("ZL3b-n.txt"), b"#=IVTFF Eva- 2.0 M 5\n"), Some(Format::Ivtff));
         assert_eq!(detect(Path::new("en_ewt-ud-train.conllu"), b""), Some(Format::Conllu));
         assert_eq!(detect(Path::new("old.CONLL"), b""), Some(Format::Conllu));
         assert_eq!(detect(Path::new("ParlaMint-ES.xml"), b"<?xml version=\"1.0\"?>\n<TEI xmlns=\"http://www.tei-c.org/ns/1.0\">"), Some(Format::Tei));
