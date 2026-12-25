@@ -52,6 +52,7 @@ PANELS = [
     ("signs", "Signs"),
     ("readings", "Readings"),
     ("lines", "Line positions"),
+    ("totals", "Totals"),
     ("facsimile", "Facsimile"),
     ("typology", "Typology"),
     ("progress", "Progress"),
@@ -1381,7 +1382,16 @@ def main():
             ln.locator(".ln-where").select_option("last")
             if "ro" not in ln.locator(".ln-table tbody tr").first.inner_text():
                 failures.append("Line positions: «ro» was not found to end lines")
-            run.page.evaluate("window.__WUGS_LINES__ = false")
+            # Totals: invented accounts whose lists end in their sum, one of them with a slip.
+            run.page.evaluate("async () => { window.__WUGS_LINES__ = false; window.__WUGS_TOTALS__ = true; await (await import('/src/store.ts')).refreshAll(); }")
+            run.front("totals", "Totals")
+            tt = run.page.locator(".panel-totals:visible")
+            tt.locator(".tt-sure", has_text="dabu").wait_for()
+            tt.locator(".tt-sure .tt-more").first.click()
+            if "1 more written" not in tt.locator(".tt-uses .tt-miss").first.inner_text():
+                failures.append("Totals: the scribe's slip was not shown")
+            run.shot("state-totals", run.page.locator(".panel-totals"))
+            run.page.evaluate("window.__WUGS_TOTALS__ = false")
             # Readings: a reading tested against chance, and the test counted.
             run.front("readings", "Readings")
             rd = run.page.locator(".panel-readings:visible")

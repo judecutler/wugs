@@ -883,7 +883,13 @@ const LEXICON = [
       };
     },
     // Lines of an invented manuscript while the harness asks: "dabu" opens lines, "ro" ends them.
-    track_sources: () => window.__WUGS_LINES__ ? Array.from({ length: 300 }, (_, i) => {
+    // Invented accounts while the harness asks: "dabu" closes each list with its sum, once a slip.
+    track_sources: () => window.__WUGS_TOTALS__ ? Array.from({ length: 16 }, (_, t) => {
+      const items = Array.from({ length: 4 + (t % 4) }, (_, i) => [["tomi", "sela", "nupa", "pirato", "meki", "lisu", "wan", "kana"][(t * 3 + i * 5) % 8], 1 + ((t * 7 + i * 11 + i * i * 3) % 23)]);
+      const sum = items.reduce((s, [, a]) => s + a, 0) + (t === 5 ? 1 : 0);
+      const text = window.__WUGS_SCREENS__.texts?.[t]?.id ?? `tablet-${t}`;
+      return [...items, ["dabu", sum]].map(([w, a], i) => ({ segment: `acc-${t}-${i}`, text, content: `${w} ${a}` }));
+    }).flat() : window.__WUGS_LINES__ ? Array.from({ length: 300 }, (_, i) => {
       const w = Array.from({ length: 5 }, (_, j) => ["kana", "tomi", "sela", "nupa", "pirato", "meki", "lisu", "wan"][Math.floor(Math.abs(Math.sin(i * 12.9898 + j * 78.233)) * 43758.5453) % 8]);
       return { segment: `line-${i}`, text: `page-${Math.floor(i / 12)}`, content: [i % 5 === 0 ? "dabu" : w[0], ...w.slice(1), ...(i % 4 === 0 ? ["ro"] : [])].join(" ") };
     }) : utterances.filter((u) => u.content !== "").map((u) => ({ segment: u.id, content: u.content })),

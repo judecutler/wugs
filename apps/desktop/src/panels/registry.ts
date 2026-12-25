@@ -20,6 +20,7 @@ import { peoplePanel } from "./people";
 import { searchPanel } from "./search";
 import { soundsPanel } from "./sounds";
 import { linesPanel } from "./lines";
+import { totalsPanel } from "./totals";
 import { readingsPanel } from "./readings";
 import { signsPanel } from "./signs";
 import { facsimilePanel } from "./facsimile";
@@ -76,6 +77,7 @@ export const PANELS = {
   signs: signsPanel,
   readings: readingsPanel,
   lines: linesPanel,
+  totals: totalsPanel,
   facsimile: facsimilePanel,
   typology: typologyPanel,
   progress: progressPanel,

@@ -1199,6 +1199,19 @@ The **Line positions** panel (in Glyphs, a tab beside Signs; in Tongues, press *
 - The line above the list compares the length of words at both ends of a line. When a writer moves down because a word does not fit, long words begin lines and short ones end them, in any language. wugs says so when it sees that pattern. Take care then with a long word that begins lines, or a short one that ends them.
 - A line broken off at the edge does not show its real first or last word. Leave such lines out, or put them on a track of their own.
 
+### Find the word for "total" in accounts nobody can read
+
+Many of the oldest documents are accounts: names or goods with numbers, and at the end a total. The **Totals** panel (in Glyphs, a tab beside Signs; in Tongues, press **Ctrl+K** and choose **Show Totals**) looks for a word whose number is the sum of the list it stands with, again and again. This is how KU-RO was recognised in Linear A.
+
+1. Transcribe or import the accounts with one line of writing in each segment, and one document in each text. Write numbers as digits (`12`), fractions (`½` or `1/2`) or Aegean numerals, with a space on each side.
+2. Mark a number that is broken or unsure with a bracket or a question mark (`4[`, `4?`). Its list is then left out, since nobody knows what it added up to.
+3. Choose the track, and whether the total stands after its list or before it.
+4. Read the table. **Lists that add up** counts the lists whose sum is the word's number, and **By luck** how many would be by luck. Press the count to see each list. A small difference may be a broken line or a scribe's slip.
+
+- wugs adds up the whole list back to the last use of the same word, and also only the numbers with the same goods beside them. A list needs three numbers or more, and the same list with the same total counts once.
+- A word past chance stands *with* a total. It may be part of a date or a heading that is always written there, so read its lines before you decide.
+- It needs many unbroken lists. In Sumerian accounts, where the answer is known, the word for "total" was found in 10 of 20 samples with 80 tablets that use it, in 14 of 15 with 160, and in only 1 of 20 with 20. No result does not mean that there are no totals.
+
 ### Open a transliteration of the Voynich manuscript
 
 wugs reads IVTFF, the format every published transliteration of the Voynich manuscript is kept in. Download one from René Zandbergen's site (voynich.nu, under *Transliteration*), then use **Import a file…** in the Texts panel. wugs itself carries no transliteration.
