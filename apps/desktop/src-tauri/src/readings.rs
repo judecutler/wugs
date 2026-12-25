@@ -31,12 +31,15 @@ pub struct Reading {
     pub candidates: String,
     #[serde(default)]
     pub note: String,
+    /// The track it reads; empty = every transcription track.
+    #[serde(default)]
+    pub track: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tried {
-    /// 16 hex digits naming the values, the candidates and the comparison.
+    /// 16 hex digits naming the words read, the values, the candidates and the comparison.
     pub id: String,
     pub reading: String,
     pub when: String,
@@ -96,7 +99,7 @@ pub fn save(session: &mut Session, reading: Reading, was: Option<&str>) -> Resul
         return Err(format!("There is a reading named «{name}» already."));
     }
     let nfc = |s: &str| p.proj.nfc(s.trim_end()).replace("\r\n", "\n");
-    let clean = Reading { name: name.clone(), mode: reading.mode.clone(), values: nfc(&reading.values), made_from: nfc(&reading.made_from), candidates: nfc(&reading.candidates), note: nfc(&reading.note) };
+    let clean = Reading { name: name.clone(), mode: reading.mode.clone(), values: nfc(&reading.values), made_from: nfc(&reading.made_from), candidates: nfc(&reading.candidates), note: nfc(&reading.note), track: reading.track.clone() };
     let value = serde_json::to_string(&clean).map_err(|e| e.to_string())?;
     if value.len() > MAX_BYTES {
         return Err("The reading is too long to keep with the project (60 KB at most). A long list of candidate words can go in the lexicon instead.".into());
@@ -145,7 +148,7 @@ mod tests {
     use super::*;
 
     fn reading(name: &str, values: &str) -> Reading {
-        Reading { name: name.into(), mode: "pieces".into(), values: values.into(), made_from: String::new(), candidates: String::new(), note: String::new() }
+        Reading { name: name.into(), mode: "pieces".into(), values: values.into(), made_from: String::new(), candidates: String::new(), note: String::new(), track: String::new() }
     }
 
     #[test]

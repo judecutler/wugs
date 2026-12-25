@@ -23,6 +23,8 @@ export type Reading = {
   candidates: string;
   /** What it claims and why, in the person's words. */
   note: string;
+  /** The track it reads; empty = every transcription track. */
+  track: string;
 };
 
 /** A test that was run, kept so that every try is counted. */
@@ -253,9 +255,10 @@ export function runTest(s: Setup, trials = 999): Verdict {
   return verdict(t, any, alike);
 }
 
-/** What makes two tests the same test: values, candidates, comparison, and what was left out. */
+/** What makes two tests the same test: the words read, values, candidates, comparison, and what was
+ * left out. More text makes a new test: looking again after every new text is trying again. */
 export function testId(s: Setup): string {
-  const parts = [s.mode, s.how, String(s.minSigns), [...s.values].map(([a, b]) => `${a}=${b}`).sort().join("\n"), s.candidates.map((c) => c.word).sort().join("\n"), [...s.madeFrom].sort().join("\n")].join("\u0002");
+  const parts = [s.mode, s.how, String(s.minSigns), [...s.values].map(([a, b]) => `${a}=${b}`).sort().join("\n"), s.candidates.map((c) => c.word).sort().join("\n"), [...s.madeFrom].sort().join("\n"), [...new Set(s.words.map((w) => w.word))].sort().join("\n")].join("\u0002");
   return `${hash32(parts).toString(16).padStart(8, "0")}${hash32(`${parts}\u0003`).toString(16).padStart(8, "0")}`;
 }
 const seedOf = (s: Setup): number => hash32(testId(s));

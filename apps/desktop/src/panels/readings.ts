@@ -18,7 +18,7 @@ import type { PanelDef, PanelView } from "./panel";
 
 /** At most this many rows are drawn (all are copied). */
 const SHOWN = 300;
-const blank = (name: string): Reading => ({ name, mode: "letters", values: "", madeFrom: "", candidates: "", note: "" });
+const blank = (name: string): Reading => ({ name, mode: "letters", values: "", madeFrom: "", candidates: "", note: "", track: "" });
 
 export const readingsPanel: PanelDef = {
   title: "Readings",
@@ -46,6 +46,13 @@ export const readingsPanel: PanelDef = {
     note.setAttribute("aria-label", "What it claims");
     const mode = h("select", { className: "rd-mode", title: "How a word is cut into signs" }, h("option", { value: "letters", textContent: "Each letter is a sign" }), h("option", { value: "pieces", textContent: "Signs split by - or . (ko-no-so)" }));
     mode.setAttribute("aria-label", "Signs");
+    const trackPick = h("select", { className: "rd-track", title: "The words this reading reads: one track, or every transcription track" });
+    trackPick.setAttribute("aria-label", "Track");
+    let tracks: { id: string; name: string; words: number }[] = [];
+    const fillTracks = (track: string) => {
+      trackPick.replaceChildren(h("option", { value: "", textContent: "Every track" }), ...tracks.map((t) => h("option", { value: t.id, textContent: `${t.name} (${t.words.toLocaleString()} words)`, selected: t.id === track })));
+      trackPick.hidden = tracks.length < 2;
+    };
     const values = h("textarea", { className: "rd-values", rows: 12, spellcheck: false, placeholder: "ko = ko\nno = no\nso = ?" });
     values.setAttribute("aria-label", "What each sign stands for");
     const draft = h("button", { type: "button", textContent: "List the text's signs", title: "Add every sign that has no line yet, commonest first" });
@@ -73,7 +80,7 @@ export const readingsPanel: PanelDef = {
     const found = h("div", { className: "rd-found" });
     const log = h("details", { className: "rd-log" });
 
-    const onScreen = (): Reading => ({ name: name.value, mode: mode.value === "pieces" ? "pieces" : "letters", values: values.value, madeFrom: madeFrom.value, candidates: source.value === "typed" ? candidates.value : "", note: note.value });
+    const onScreen = (): Reading => ({ name: name.value, mode: mode.value === "pieces" ? "pieces" : "letters", values: values.value, madeFrom: madeFrom.value, candidates: source.value === "typed" ? candidates.value : "", note: note.value, track: trackPick.value });
 
     const forget = () => {
       running += 1;
@@ -127,11 +134,30 @@ export const readingsPanel: PanelDef = {
       drop.textContent = "Delete";
     };
 
+    // The words of the reading's track; an answer overtaken by a newer question is dropped.
+    let asked = 0;
+    const readTrack = async () => {
+      const mine = ++asked;
+      const at = shownFor;
+      go.disabled = true;
+      try {
+        const r = await soundWords({ tierId: trackPick.value === "" ? null : trackPick.value, textId: null });
+        if (mine !== asked || at !== shownFor) return;
+        words = r.words;
+      } catch (e) {
+        showToast({ tone: "error", lines: [errorText(e)] });
+      }
+      if (mine === asked) go.disabled = false;
+      sums();
+    };
+
     const show = (r: Reading, isKept: boolean) => {
       current = isKept ? r.name : null;
       name.value = r.name;
       note.value = r.note;
       mode.value = r.mode;
+      fillTracks(r.track ?? "");
+      void readTrack();
       values.value = r.values;
       madeFrom.value = r.madeFrom;
       candidates.value = r.candidates;
@@ -266,7 +292,7 @@ export const readingsPanel: PanelDef = {
     };
     add.onclick = () =>
       void keep().then(() => {
-        show({ ...blank(freeName()), mode: onScreen().mode }, false);
+        show({ ...blank(freeName()), mode: onScreen().mode, track: trackPick.value }, false);
         name.focus();
         name.select();
       });
@@ -308,6 +334,11 @@ export const readingsPanel: PanelDef = {
         void keep();
       });
     }
+    trackPick.onchange = () => {
+      forget();
+      void keep();
+      void readTrack();
+    };
     for (const f of [spell, how, least, deals]) f.addEventListener("change", forget);
 
     // The rules may have been written in the Sound changes panel since.
@@ -329,7 +360,7 @@ export const readingsPanel: PanelDef = {
         h(
           "div",
           { className: "sca-top" },
-          h("div", { className: "sca-col" }, name, note, h("div", { className: "cc-bar" }, mode, draft), values, problems, covered, asRead),
+          h("div", { className: "sca-col" }, name, note, h("div", { className: "cc-bar" }, trackPick, mode, draft), values, problems, covered, asRead),
           h(
             "div",
             { className: "sca-col" },
@@ -373,7 +404,7 @@ export const readingsPanel: PanelDef = {
       void Promise.all([soundWords({ tierId: null, textId: null }), lexiconList({ query: "" }), readings(), soundChanges()]).then(
         ([w, lex, all, sca]) => {
           if (mine !== shownFor) return;
-          words = w.words;
+          tracks = w.tracks;
           headwords = lex.filter((r) => r.lemma.trim() !== "").map((r) => ({ word: r.lemma, meaning: r.glosses.join("; ") }));
           rules = sca;
           kept = all.readings;
@@ -381,7 +412,8 @@ export const readingsPanel: PanelDef = {
           // Someone at work in a field keeps what is typed; the rest follows the project.
           if (same && el.contains(document.activeElement)) {
             drawPick();
-            sums();
+            fillTracks(trackPick.value);
+            void readTrack();
           } else {
             const r = kept.find((x) => x.name === current) ?? kept[0];
             if (!same) layout();

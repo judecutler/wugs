@@ -92,6 +92,8 @@ test("a test's id follows what is tested, not the order it was typed in", () => 
   assert.equal(testId({ ...base, values: new Map([...truth].reverse()) }), testId(base));
   assert.notEqual(testId({ ...base, how: "near" }), testId(base));
   assert.notEqual(testId({ ...base, madeFrom: ["S1-S2-S3"] }), testId(base));
+  assert.notEqual(testId({ ...base, words: words.slice(1) }), testId(base), "more text, another look");
+  assert.equal(testId({ ...base, words: [...words].reverse() }), testId(base));
 });
 
 test("copies", () => {
