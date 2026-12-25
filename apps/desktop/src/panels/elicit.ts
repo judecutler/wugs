@@ -5,18 +5,25 @@
 // Keyboard first: Enter saves the answer and moves to the next concept to do.
 import {
   conceptListLoad, conceptLists, conceptListsBundled, conceptListView, domainCollect, domainQuestions, domainsList, domainsLoadSil,
-  elicitAnswer, elicitLink, elicitSkip, elicitUnlink, errorText, lexiconEntry, lexiconList,
-  type Answer, type BundledList, type ConceptView, type DomainItem, type DomainQuestions, type EntryRow, type ListSummary, type ListView,
+  conceptListImport, elicitAnswer, elicitGlossMatches, elicitLinkMatches, elicitLink, elicitSkip, elicitUnlink, errorText, exportWordlist, lexiconEntry, lexiconList, projectLanguage, saveDocument,
+  type Answer, type BundledList, type ConceptView, type DomainItem, type DomainQuestions, type EntryRow, type GlossMatch, type ListSummary, type ListView,
 } from "../api";
 import { emptyState, h } from "../dom";
-import { exactMatches, FILTERS, filterConcepts, isDone, nextTodo, progressLabel, progressShare, type Filter } from "../elicit/logic";
+import { typeWithShortcuts } from "../typing";
+import { open as pickFolder } from "@tauri-apps/plugin-dialog";
+import { localDay } from "../dates";
+import { matchesLine, matchKey, exactMatches, FILTERS, filterConcepts, isDone, nextOnTrack, nextTodo, progressLabel, progressShare, ownListLine, soundLine, soundSegment, wordlistLines, coverageLine, nextEmptyDomain, type Filter } from "../elicit/logic";
+import { hear, hearSpan, playButton } from "../hear/hear";
+import { elicitationSheet } from "../elicit/sheet";
+import { clockTime } from "../search/logic";
 import { filterDomains, headword } from "../lexicon/logic";
-import { dataGeneration, getState, lexiconRevision, showToast, touchLexicon } from "../store";
+import { dataGeneration, getSelection, getState, lexiconRevision, showToast, subscribeSelection, touchLexicon } from "../store";
 import type { PanelDef, PanelView } from "./panel";
 
 const CONCEPTICON = "Concept lists from Concepticon (concepticon.clld.org) · CC BY 4.0";
 const SIL = "SIL Semantic Domains v4 · © SIL Global · CC BY-SA 4.0 · semdom.org";
 const LIST_KEY = "wugs.elicit-list";
+const SOUND_KEY = "wugs.elicit.takeSound";
 
 type Mode = "lists" | "domains";
 
@@ -32,6 +39,10 @@ export const elicitPanel: PanelDef = {
     let bundled: BundledList[] = [];
     let listId: string | null = localStorage.getItem(LIST_KEY);
     let view: ListView | null = null;
+    /** Entries the lexicon offers for the list's concepts still to do, while that section is open. */
+    let matches: GlossMatch[] | null = null;
+    /** Offered links the person unticked, by `matchKey`. */
+    const unticked = new Set<string>();
     let filter: Filter = "todo";
     let current: string | null = null;
     let offers: EntryRow[] = [];
@@ -56,10 +67,35 @@ export const elicitPanel: PanelDef = {
       }
     });
     let addingList = false;
+    /** Answers take their sound from the Timeline's selected segment, and
+     * the next segment on its track is selected and played (a word list
+     * recorded first, then typed in as it is heard back). */
+    let takeSound = localStorage.getItem(SOUND_KEY) === "on";
+    const soundHint = h("p", { className: "note el-sound-hint" });
+    /** The selected segment the next answer would take its sound from. */
+    const soundNow = () => {
+      const s = getState();
+      return soundSegment(getSelection(), s.kind === "open" ? s.text : null);
+    };
+    const showSoundHint = () => {
+      soundHint.textContent = takeSound ? soundLine(soundNow(), clockTime) : "";
+    };
+    const unwatchSelection = subscribeSelection(showSoundHint);
+    /** Take the selected segment for an answer, and move the Timeline on to the next one. */
+    const takeSegment = (): string | null => {
+      if (!takeSound) return null;
+      const seg = soundNow();
+      const s = getState();
+      if (seg === null || s.kind !== "open" || s.text === null) return null;
+      const next = nextOnTrack(s.text.segments, seg);
+      if (next !== null) void hear({ textId: s.text.id, tierId: next.tier, segmentId: next.id, startMs: next.startMs, endMs: next.endMs });
+      return seg.id;
+    };
 
     // domains
     let domains: DomainItem[] | null = null;
     let domainQuery = "";
+    let emptyOnly = false;
     let domain: DomainQuestions | null = null;
 
     let queue: Promise<unknown> = Promise.resolve();
@@ -161,6 +197,7 @@ export const elicitPanel: PanelDef = {
       return h(
         "span",
         { className: "lx-chip", title: `${a.lemma} – ${a.gloss}` },
+        ...(a.sound === null ? [] : [playButton(`Hear ${a.lemma}`, () => void hearSpan(a.sound!.sourceId, a.sound!.startMs, a.sound!.endMs))]),
         h("strong", { textContent: headword(a.lemma, a.homograph) }),
         a.gloss === "" || a.gloss === c.gloss ? "" : ` ‘${a.gloss}’`,
         h("button", {
@@ -181,10 +218,121 @@ export const elicitPanel: PanelDef = {
       );
     }
 
+    /** Export this list's answers for comparative work: a CLDF Wordlist and an EDICTOR table. */
+    function exportButton(listId: string): HTMLElement {
+      const b = h("button", { type: "button", textContent: "Export for comparison…", title: "This list's answers as a CLDF Wordlist (Lexibank, CLICS) and a table EDICTOR and LingPy open, each form cut into sound segments" });
+      b.onclick = async () => {
+        const folder = await pickFolder({ directory: true, title: "Where should the word list go?" });
+        if (typeof folder !== "string") return;
+        try {
+          const r = await exportWordlist({ folder, date: localDay(new Date()), listId });
+          showToast({ tone: r.forms === 0 ? "warn" : "info", lines: wordlistLines(r) });
+        } catch (e) {
+          showToast({ tone: "error", lines: [errorText(e)] });
+        }
+      };
+      return b;
+    }
+
+    /** Answer concepts from the lexicon: entries already glossed the way a concept is. */
+    function fromLexiconButton(id: string): HTMLElement {
+      const b = h("button", { type: "button", textContent: "From the lexicon…", title: "Find entries already in the lexicon glossed like a concept still to do, and link them as its answers" });
+      b.onclick = () =>
+        void enqueue(async (stale) => {
+          const found = await elicitGlossMatches({ listId: id });
+          if (stale() || listId !== id) return;
+          if (found.length === 0) {
+            showToast({ tone: "info", lines: [matchesLine(found)] });
+            return;
+          }
+          matches = found;
+          unticked.clear();
+          draw();
+        });
+      return b;
+    }
+
+    /** The offered links, each with a box; linking the ticked ones is one edit. */
+    function matchesSection(id: string): HTMLElement[] {
+      if (matches === null) return [];
+      const ticked = matches.filter((m) => !unticked.has(matchKey(m)));
+      const link = h("button", { type: "button", textContent: ticked.length === 1 ? "Link the ticked entry" : `Link the ${ticked.length} ticked entries`, disabled: ticked.length === 0 });
+      link.onclick = () =>
+        void enqueue(async (stale) => {
+          const v = await elicitLinkMatches({ listId: id, pairs: ticked.map((m) => [m.answer.senseId, m.conceptId]) });
+          if (stale() || listId !== id) return;
+          view = v;
+          matches = null;
+          showToast({ tone: "info", lines: [ticked.length === 1 ? "1 entry linked to its concept." : `${ticked.length} entries linked to their concepts.`] });
+          draw();
+        });
+      const close = h("button", { type: "button", textContent: "Close", onclick: () => { matches = null; draw(); } });
+      return [
+        h(
+          "section",
+          { className: "el-matches", ariaLabel: "Entries from the lexicon" },
+          h("p", { className: "note", textContent: matchesLine(matches) }),
+          h(
+            "ul",
+            { className: "el-match-rows" },
+            ...matches.map((m) => {
+              const key = matchKey(m);
+              const box = h("input", { type: "checkbox", checked: !unticked.has(key) });
+              box.onchange = () => {
+                if (box.checked) unticked.delete(key);
+                else unticked.add(key);
+                draw();
+              };
+              const sub = m.answer.homograph === null ? "" : String(m.answer.homograph);
+              return h(
+                "li",
+                {},
+                h("label", {}, box, h("span", { className: "el-num", textContent: `${m.number}.` }), ` ${m.conceptGloss} — `, h("b", { textContent: m.answer.lemma }), h("sub", { textContent: sub }), ` ‘${m.answer.gloss}’`),
+              );
+            }),
+          ),
+          h("div", { className: "el-bar" }, link, close),
+        ),
+      ];
+    }
+
+    /** This list on paper for a session without a laptop: the concepts the
+     * filter shows (still to ask, or all), answers already here in grey. */
+    function sheetButton(): HTMLElement {
+      const b = h("button", {
+        type: "button",
+        textContent: "Print a sheet…",
+        title: "This list as a form to print and fill in by hand: a header for the speaker, date and place, then a row per concept with room for the word and notes. With To do chosen, only the concepts still to ask",
+      });
+      b.onclick = async () => {
+        const v = view;
+        if (v === null) return;
+        const folder = await pickFolder({ directory: true, title: "Where should the sheet go?" });
+        if (typeof folder !== "string") return;
+        try {
+          const language = await projectLanguage().catch(() => ({ name: "", glottocode: "", iso: "" }));
+          const which = filter === "todo" ? "todo" : "all";
+          const contents = elicitationSheet({
+            list: { name: v.summary.name, citation: v.summary.citation },
+            language: language.name,
+            concepts: v.concepts.map((c) => ({ number: c.number, gloss: c.gloss, concepticonGloss: c.concepticonGloss, skipped: c.skipped, answers: c.answers.map((a) => ({ lemma: a.lemma, gloss: a.gloss })) })),
+            which,
+            withAnswers: which === "all",
+            generator: "wugs",
+          });
+          const r = await saveDocument({ folder, title: `${v.summary.name} sheet`, extension: "html", contents });
+          showToast({ tone: "info", lines: [`Saved a sheet to print in ${r.path}. Open it in a browser or Word and print it.`, which === "todo" ? "It holds the concepts still to ask; choose All first for every concept, with the answers already here in grey." : "Answers already in the project are printed in grey, to check them."] });
+        } catch (e) {
+          showToast({ tone: "error", lines: [errorText(e)] });
+        }
+      };
+      return b;
+    }
+
     function conceptRow(c: ConceptView) {
       const isCurrent = c.id === current;
       const draft = drafts.get(c.id) ?? { form: "", gloss: "" };
-      const form = h("input", { value: draft.form, placeholder: isCurrent ? "Word…" : "", ariaLabel: `Word for ${c.gloss}` });
+      const form = typeWithShortcuts(h("input", { value: draft.form, placeholder: isCurrent ? "Word…" : "", ariaLabel: `Word for ${c.gloss}` }));
       form.dataset.concept = c.id;
       form.dataset.key = `form:${c.id}`;
       const gloss = h("input", { value: draft.gloss, placeholder: c.gloss, ariaLabel: `Gloss for ${c.gloss}`, className: "el-gloss" });
@@ -229,6 +377,7 @@ export const elicitPanel: PanelDef = {
           return;
         }
         const g = gloss.value;
+        const segmentId = takeSegment();
         drafts.delete(c.id);
         pending.add(c.id);
         // Move on now, before the save answers: the next word typed belongs to the next concept.
@@ -237,7 +386,7 @@ export const elicitPanel: PanelDef = {
         focusCurrent();
         void enqueue(async (stale) => {
           try {
-            const r = await elicitAnswer({ conceptId: c.id, form: typed, gloss: g });
+            const r = await elicitAnswer({ conceptId: c.id, form: typed, gloss: g, segmentId });
             if (stale()) return;
             replaceConcept(r.concept);
             notes(r.notes);
@@ -326,6 +475,7 @@ export const elicitPanel: PanelDef = {
             textContent: `Use ${headword(r.lemma, r.homograph)}${r.glosses[0] === undefined ? "" : ` ‘${r.glosses[0]}’`}`,
             onmousedown: (ev: MouseEvent) => ev.preventDefault(),
             onclick: () => {
+              const segmentId = takeSegment();
               drafts.delete(concept);
               pending.add(concept);
               moveTo(following(concept));
@@ -336,7 +486,7 @@ export const elicitPanel: PanelDef = {
                   const entry = await lexiconEntry({ id: r.id });
                   const sense = entry.senses[0];
                   if (sense === undefined || stale()) return;
-                  const res = await elicitLink({ conceptId: concept, senseId: sense.id });
+                  const res = await elicitLink({ conceptId: concept, senseId: sense.id, segmentId });
                   if (stale()) return;
                   replaceConcept(res.concept);
                   notes(res.notes);
@@ -360,6 +510,7 @@ export const elicitPanel: PanelDef = {
             listId = picker.value;
             localStorage.setItem(LIST_KEY, listId);
             current = null;
+            matches = null;
             void enqueue(async () => {
               const v = await conceptListView({ listId: listId! });
               view = v;
@@ -371,7 +522,34 @@ export const elicitPanel: PanelDef = {
         ...lists.map((l) => h("option", { value: l.id, textContent: l.name, selected: l.id === listId })),
       );
       const unloaded = bundled.filter((b) => b.listId === null);
-      const add = unloaded.length === 0 ? null : h("button", { type: "button", textContent: addingList ? "Close" : "Add a word list", onclick: () => { addingList = !addingList; draw(); } });
+      const add = h("button", { type: "button", textContent: addingList ? "Close" : "Add a word list", onclick: () => { addingList = !addingList; draw(); } });
+      const own = h("div", { className: "el-bundled" },
+        h("div", {}, h("strong", { textContent: "A list of your own" })),
+        h("p", { className: "note", textContent: "A CSV or tab-separated table with a column of concepts (headed Gloss, English or Concept), and if you have them a number column and a Concepticon_ID column. The list takes the file's name." }),
+        h("button", {
+          type: "button",
+          textContent: "Load a table…",
+          onclick: async () => {
+            const path = await pickFolder({ multiple: false, title: "Choose a word list table", filters: [{ name: "Tables", extensions: ["csv", "tsv", "txt", "tab", "xlsx", "xls", "ods"] }] });
+            if (typeof path !== "string") return;
+            void enqueue(async () => {
+              try {
+                const r = await conceptListImport({ path });
+                listId = r.summary.id;
+                localStorage.setItem(LIST_KEY, r.summary.id);
+                addingList = false;
+                current = null;
+                showToast({ tone: "info", lines: [ownListLine(r)] });
+                await loadLists();
+                draw();
+                focusCurrent();
+              } catch (e) {
+                showToast({ tone: "error", lines: [errorText(e)] });
+              }
+            });
+          },
+        }),
+      );
       const adder =
         !addingList && lists.length > 0
           ? null
@@ -402,6 +580,7 @@ export const elicitPanel: PanelDef = {
                   }),
                 ),
               ),
+              own,
               h("p", { className: "note lx-attr", textContent: CONCEPTICON }),
             );
       if (view === null) return [h("div", { className: "el-bar" }, add), ...(adder === null ? [] : [adder])];
@@ -420,11 +599,26 @@ export const elicitPanel: PanelDef = {
       const rows = shown.length === 0
         ? [h("li", { className: "empty", textContent: filter === "todo" ? "Every concept is answered or marked not applicable. 🎉" : "Nothing here yet." })]
         : shown.map(conceptRow);
+      const soundBox = h("input", { type: "checkbox", checked: takeSound });
+      soundBox.onchange = () => {
+        takeSound = soundBox.checked;
+        localStorage.setItem(SOUND_KEY, takeSound ? "on" : "off");
+        showSoundHint();
+      };
+      showSoundHint();
       return [
-        h("div", { className: "el-bar" }, picker, h("span", { className: "note", textContent: progressLabel(s) }), h("span", { className: "gl-spacer" }), add),
+        h("div", { className: "el-bar" }, picker, h("span", { className: "note", textContent: progressLabel(s) }), h("span", { className: "gl-spacer" }), fromLexiconButton(s.id), sheetButton(), exportButton(s.id), add),
         bar,
+        ...matchesSection(s.id),
         ...(adder === null ? [] : [adder]),
-        chips,
+        h(
+          "div",
+          { className: "el-bar" },
+          chips,
+          h("span", { className: "gl-spacer" }),
+          h("label", { className: "el-sound", title: "Record or import the session first and break it into words (Auto-segment by word); then each answer you type is heard in the segment selected on the Timeline, and the next segment plays" }, soundBox, " Sound from the Timeline"),
+        ),
+        soundHint,
         h("ul", { className: "el-rows" }, ...rows),
         h("p", { className: "note lx-attr", textContent: `${s.citation} · ${CONCEPTICON}` }),
       ];
@@ -458,27 +652,47 @@ export const elicitPanel: PanelDef = {
       }
       const search = h("input", { type: "search", value: domainQuery, placeholder: "Find a domain: a word or a number (e.g. 1.1.1)", ariaLabel: "Find a semantic domain" });
       const results = h("ul", { className: "lx-options el-domains" });
+      const shown = () => filterDomains(emptyOnly ? all.filter((d) => (d.words ?? 0) === 0) : all, domainQuery, 60);
+      const open = (id: string) =>
+        void enqueue(async () => {
+          domain = await domainQuestions({ domainId: id });
+          draw();
+          el.querySelector<HTMLInputElement>(".el-collect input")?.focus();
+        });
+      const emptyBox = h("input", { type: "checkbox", checked: emptyOnly });
+      emptyBox.onchange = () => {
+        emptyOnly = emptyBox.checked;
+        paint();
+      };
+      const next = nextEmptyDomain(all, domain?.id ?? null);
+      const coverage = h(
+        "div",
+        { className: "el-coverage" },
+        h("p", { className: "note", textContent: coverageLine(all) }),
+        h("label", { className: "el-empty-only" }, emptyBox, " Only domains with no words yet"),
+        next === null
+          ? null
+          : h("button", { type: "button", textContent: "Next empty domain", title: `Go on to ${next.code} ${next.label}, the next domain in the outline with no words yet, as a Rapid Word Collection session does`, onclick: () => open(next.id) }),
+      );
       const paint = () => {
         results.replaceChildren(
-          ...filterDomains(all, domainQuery, 60).map((d) =>
+          ...shown().map((d) =>
             h(
               "li",
               {
                 className: domain?.id === d.id ? "on" : "",
                 title: d.description,
-                onclick: () => void enqueue(async () => {
-                  domain = await domainQuestions({ domainId: d.id });
-                  draw();
-                  el.querySelector<HTMLInputElement>(".el-collect input")?.focus();
-                }),
+                onclick: () => open(d.id),
               },
               h("span", { className: "lx-code", textContent: d.code }),
               ` ${d.label}`,
+              (d.words ?? 0) > 0 ? h("span", { className: "el-count", textContent: String(d.words), title: `${d.words} ${d.words === 1 ? "word" : "words"} collected here` }) : null,
             ),
           ),
         );
+        const list = shown();
         for (const [i, li] of [...results.children].entries()) {
-          const d = filterDomains(all, domainQuery, 60)[i];
+          const d = list[i];
           if (d !== undefined && li instanceof HTMLElement) li.style.paddingLeft = `${6 + Math.min(d.depth, 6) * 10}px`;
         }
       };
@@ -487,12 +701,12 @@ export const elicitPanel: PanelDef = {
         paint();
       };
       paint();
-      const left = h("div", { className: "el-domain-list" }, search, results);
+      const left = h("div", { className: "el-domain-list" }, coverage, search, results);
       return [h("div", { className: "lx-body" }, left, h("div", { className: "lx-entry" }, domain === null ? h("p", { className: "note", textContent: "Pick a domain to see its questions." }) : domainDetail(domain)))];
     }
 
     function domainDetail(d: DomainQuestions): HTMLElement {
-      const form = h("input", { placeholder: "Word…", ariaLabel: `Word for ${d.label}` });
+      const form = typeWithShortcuts(h("input", { placeholder: "Word…", ariaLabel: `Word for ${d.label}` }));
       const gloss = h("input", { placeholder: "Gloss", ariaLabel: "Gloss", className: "el-gloss" });
       const save = () => {
         const typed = form.value.trim();
@@ -503,6 +717,7 @@ export const elicitPanel: PanelDef = {
         void enqueue(async () => {
           const r = await domainCollect({ domainId: d.id, form: typed, gloss: g });
           domain = r.domain;
+          domains = await domainsList();
           notes(r.notes);
           touchLexicon();
           draw();
@@ -562,6 +777,7 @@ export const elicitPanel: PanelDef = {
 
     const view_: PanelView = {
       element: el,
+      dispose: () => unwatchSelection(),
       render() {
         const s = getState();
         const key = s.kind === "open" ? `${s.info.path}|${dataGeneration()}|${lexiconRevision()}` : "closed";
@@ -591,6 +807,7 @@ export const elicitPanel: PanelDef = {
           pending.clear();
           moveTo(null);
           view = null;
+          matches = null;
           domains = null;
           domain = null;
           current = null;

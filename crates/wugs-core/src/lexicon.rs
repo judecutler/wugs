@@ -15,7 +15,9 @@ use crate::{gloss_field, CommitResult, Project, SCOPE_CONFIG, SCOPE_LEXICON};
 
 /// A lexeme field the panel may write. Others (`ws`, `language`, `x.*`) are
 /// set by importers or later tools.
-const LEXEME_FIELDS: &[&str] = &["lemma", "citation", "pos-of-speech"];
+const LEXEME_FIELDS: &[&str] = &["lemma", "citation", "pos-of-speech", "borrowed-from"];
+/// An entry's collaborative text fields: notes, and where the word comes from.
+const LEXEME_TEXTS: &[&str] = &["notes", "etymology"];
 
 /// One semantic domain to load: SIL Semantic Domains or any list with the
 /// same shape. `code` is the outline number (`1.1.1`); its parent is the code
@@ -115,6 +117,24 @@ impl Project {
         t.commit()
     }
 
+    /// An entry's `notes` (DATA-MODEL §3 Lexeme): the linguist's own remarks
+    /// on the whole entry, collaborative text like a sense's definition.
+    pub fn set_lexeme_notes(&mut self, lexeme: &str, text: &str) -> Result<CommitResult, String> {
+        self.set_lexeme_text(lexeme, "notes", text)
+    }
+
+    /// An entry's collaborative text: its `notes`, or its `etymology` (where
+    /// the word comes from: a proto-form, the source word of a loan, cognates).
+    pub fn set_lexeme_text(&mut self, lexeme: &str, field: &str, text: &str) -> Result<CommitResult, String> {
+        self.require(lexeme, "lexeme")?;
+        if !LEXEME_TEXTS.contains(&field) {
+            return Err(format!("an entry's {field} is not text the lexicon edits"));
+        }
+        let mut t = self.intent("edit-lexeme").resolving();
+        t.text_edit("lexeme", lexeme, SCOPE_LEXICON, field, text)?;
+        t.commit()
+    }
+
     /// Number an entry as a homograph (1, 2, …), or clear the number with None.
     pub fn set_homograph(&mut self, lexeme: &str, number: Option<u32>) -> Result<CommitResult, String> {
         self.require(lexeme, "lexeme")?;
@@ -182,6 +202,62 @@ impl Project {
         t.commit()
     }
 
+    /// Merge `other` into `keep`, as one resolving txn: `other`'s senses
+    /// follow `keep`'s in their order (their glosses, examples, domains,
+    /// concept links and every morph linked to them come along, since those
+    /// point at the senses), its forms and pronunciations move over, a
+    /// relation naming it names `keep` instead (one between the two is
+    /// deleted), `keep`'s empty citation and category take `other`'s, and
+    /// `other` is deleted. Nothing is lost: the log has every value.
+    pub fn merge_lexemes(&mut self, keep: &str, other: &str) -> Result<CommitResult, String> {
+        self.require(keep, "lexeme")?;
+        self.require(other, "lexeme")?;
+        if keep == other {
+            return Err("an entry cannot be merged into itself".into());
+        }
+        let mut last = String::new();
+        for sense in self.proj.ordered_children("lexeme", keep, "sense")? {
+            last = last.max(self.proj.field_str(&sense, "pos")?.unwrap_or_default());
+        }
+        let mut moves: Vec<(&'static str, String, &'static str, Value)> = Vec::new();
+        for sense in self.proj.ordered_children("lexeme", other, "sense")? {
+            last = after(&last);
+            moves.push(("sense", sense.clone(), "lexeme", Value::str(keep)));
+            moves.push(("sense", sense, "pos", Value::str(&last)));
+        }
+        for kind in ["form", "pronunciation"] {
+            for id in self.proj.children_by_ref("lexeme", other, kind)? {
+                moves.push((kind, id, "lexeme", Value::str(keep)));
+            }
+        }
+        let mut drop_relations = Vec::new();
+        for (field, other_end) in [("from", "to"), ("to", "from")] {
+            for id in self.proj.children_by_ref(field, other, "lexical-relation")? {
+                if self.proj.field_str(&id, other_end)?.as_deref() == Some(keep) {
+                    drop_relations.push(id);
+                } else {
+                    moves.push(("lexical-relation", id, field, Value::str(keep)));
+                }
+            }
+        }
+        for field in ["citation", "pos-of-speech"] {
+            let mine = self.proj.field_str(keep, field)?.unwrap_or_default();
+            let theirs = self.proj.field_str(other, field)?.unwrap_or_default();
+            if mine.trim().is_empty() && !theirs.trim().is_empty() {
+                moves.push(("lexeme", keep.to_string(), field, Value::str(&theirs)));
+            }
+        }
+        let mut t = self.intent("merge-lexemes").resolving();
+        for (kind, id, field, value) in moves {
+            t.set(kind, &id, SCOPE_LEXICON, field, value)?;
+        }
+        for id in drop_relations {
+            t.delete("lexical-relation", &id, SCOPE_LEXICON);
+        }
+        t.delete("lexeme", other, SCOPE_LEXICON);
+        t.commit()
+    }
+
     /// A new sense after the entry's last one.
     pub fn add_sense(&mut self, lexeme: &str, gloss: &str) -> Result<(String, CommitResult), String> {
         self.require(lexeme, "lexeme")?;
@@ -211,16 +287,42 @@ impl Project {
         t.commit()
     }
 
-    /// A sense's `definition` or `usage` note: collaborative text
+    /// A sense's `definition`, `usage` or `notes`: collaborative text
     /// (DATA-MODEL §3), so two devices editing one definition merge.
     pub fn set_sense_text(&mut self, sense: &str, field: &str, text: &str) -> Result<CommitResult, String> {
         self.require(sense, "sense")?;
-        if !matches!(field, "definition" | "usage") {
+        if !matches!(field, "definition" | "usage" | "notes") {
             return Err(format!("{field} is not a sense text field"));
         }
         let mut t = self.intent("edit-sense").resolving();
         t.text_edit("sense", sense, SCOPE_LEXICON, field, text)?;
         t.commit()
+    }
+
+    /// A picture of what a sense means (DATA-MODEL §3 Sense `picture`): a
+    /// blob ref and the file's name as it was chosen, or `None` to take it
+    /// off. Resolving: a person's pick closes another device's.
+    pub fn set_sense_picture(&mut self, sense: &str, picture: Option<(&str, &str)>) -> Result<CommitResult, String> {
+        self.require(sense, "sense")?;
+        let (blob, name) = match picture {
+            Some((b, n)) => {
+                crate::check_blob_ref(b)?;
+                (Value::str(b), Value::str(n.trim()))
+            }
+            None => (Value::Null, Value::Null),
+        };
+        let mut t = self.intent("edit-sense").resolving();
+        t.set("sense", sense, SCOPE_LEXICON, "picture", blob)?;
+        t.set("sense", sense, SCOPE_LEXICON, "x.picture-name", name)?;
+        t.commit()
+    }
+
+    /// A sense's picture as (blob ref, file name), when it has one.
+    pub fn sense_picture(&self, sense: &str) -> Result<Option<(String, String)>, String> {
+        match self.proj.field_str(sense, "picture")? {
+            Some(b) if crate::parse_blob_ref(&b).is_some() => Ok(Some((b, self.proj.field_str(sense, "x.picture-name")?.unwrap_or_default()))),
+            _ => Ok(None),
+        }
     }
 
     pub fn delete_sense(&mut self, sense: &str) -> Result<CommitResult, String> {
@@ -324,7 +426,7 @@ impl Project {
 
 /// A position after `last` in `pos_seq` order (eight hex digits), or the
 /// first position when there is none.
-fn after(last: &str) -> String {
+pub(crate) fn after(last: &str) -> String {
     match u64::from_str_radix(last, 16) {
         Ok(n) if last.len() == 8 => wugs_model::pos_seq(n as usize + 1),
         _ if last.is_empty() => wugs_model::pos_seq(0),
@@ -356,6 +458,105 @@ mod tests {
             row("1.1.1", "DC1A2C6F-1B32-4631-8823-36DACC8CB7BB", "Sun"),
             row("1.2", "B47D2604-8B23-41E9-9158-01526DD83894", "World"),
         ]
+    }
+
+    #[test]
+    fn a_sense_takes_a_picture_and_gives_it_back() {
+        let (root, mut p) = project();
+        let ((_, sense), _) = p.add_lexeme("kesi", "fox").unwrap();
+        assert_eq!(p.sense_picture(&sense).unwrap(), None);
+        let blob = format!("blake3:{}", "ab".repeat(32));
+        assert!(p.set_sense_picture(&sense, Some(("not a blob", "fox.jpg"))).is_err());
+        p.set_sense_picture(&sense, Some((&blob, " fox.jpg "))).unwrap();
+        assert_eq!(p.sense_picture(&sense).unwrap(), Some((blob.clone(), "fox.jpg".into())));
+        assert!(p.blob_refs().unwrap().contains(&blob), "the log keeps the picture from GC");
+        p.set_sense_picture(&sense, None).unwrap();
+        assert_eq!(p.sense_picture(&sense).unwrap(), None);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn merging_an_entry_keeps_its_senses_forms_and_links() {
+        let (root, mut p) = project();
+        let ((keep, run), _) = p.add_lexeme("lari", "run").unwrap();
+        let ((other, flee), _) = p.add_lexeme("lari", "flee").unwrap();
+        p.set_lexeme_field(&other, "pos-of-speech", "v").unwrap();
+        p.add_allomorph(&other, "lai").unwrap();
+        p.add_relation(&keep, "synonym", &other).unwrap();
+        let ((third, _), _) = p.add_lexeme("kuma", "bear").unwrap();
+        p.add_relation(&third, "compare", &other).unwrap();
+        p.merge_lexemes(&keep, &other).unwrap();
+        assert!(p.proj.is_tombstoned(&other).unwrap());
+        assert_eq!(p.proj.ordered_children("lexeme", &keep, "sense").unwrap(), vec![run, flee], "the other's senses follow, in order");
+        assert_eq!(p.proj.field_str(&keep, "pos-of-speech").unwrap().as_deref(), Some("v"), "an empty category is filled");
+        assert_eq!(p.allomorphs(&keep).unwrap().len(), 1, "forms move over");
+        let rel = p.relations(&keep).unwrap();
+        assert_eq!(rel.len(), 1, "the synonym between the two is gone; the compare now names the kept entry: {rel:?}");
+        assert!(p.merge_lexemes(&keep, &keep).is_err());
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_entry_says_where_it_comes_from() {
+        let (root, mut p) = project();
+        let ((lex, _), _) = p.add_lexeme("kabayo", "horse").unwrap();
+        p.set_lexeme_field(&lex, "borrowed-from", " Spanish ").unwrap();
+        p.set_lexeme_text(&lex, "etymology", "< Sp. caballo").unwrap();
+        assert_eq!(p.proj.field_str(&lex, "borrowed-from").unwrap().as_deref(), Some("Spanish"));
+        assert_eq!(p.proj.field_str(&lex, "etymology").unwrap().as_deref(), Some("< Sp. caballo"));
+        assert!(p.set_lexeme_text(&lex, "lemma", "x").is_err(), "the lemma is not collaborative text");
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_lexicon_table_comes_in_once_and_adds_to_what_is_there() {
+        let (root, mut p) = project();
+        let ((dog, _), _) = p.add_lexeme("ati", "dog").unwrap();
+        let row = |lemma: &str, gloss: &str| LexiconRow { lemma: lemma.into(), gloss: gloss.into(), ..LexiconRow::default() };
+        let rows = vec![
+            LexiconRow { category: "n".into(), glosses: vec![("fr".into(), "chien".into())], ..row("Ati", "dog") },
+            row("ati", "hound"),
+            LexiconRow { category: "v".into(), definition: "to  move fast".into(), ..row("lari", "run") },
+            row("lari", "flee"),
+            row("  ", "nothing"),
+        ];
+        let (report, res) = p.import_lexicon_rows(&rows).unwrap();
+        assert!(res.is_some());
+        assert_eq!((report.entries, report.senses, report.unchanged), (1, 3, 1), "dog is there already; hound joins ati; lari is new with two senses");
+        assert_eq!(p.proj.field_str(&dog, "pos-of-speech").unwrap().as_deref(), Some("n"), "a missing category is filled");
+        assert_eq!(p.proj.ordered_children("lexeme", &dog, "sense").unwrap().len(), 2);
+        let lari = p.proj.by_lookup_key("lexeme", "lari").unwrap();
+        assert_eq!(lari.len(), 1);
+        let senses = p.proj.ordered_children("lexeme", &lari[0], "sense").unwrap();
+        assert_eq!(senses.iter().map(|s| p.proj.field_str(s, "gloss").unwrap().unwrap()).collect::<Vec<_>>(), vec!["run", "flee"]);
+        assert_eq!(p.proj.field_str(&senses[0], "definition").unwrap().as_deref(), Some("to move fast"));
+        let (again, res) = p.import_lexicon_rows(&rows).unwrap();
+        assert!(res.is_none(), "the same table twice writes nothing");
+        assert_eq!((again.entries, again.senses, again.unchanged), (0, 0, 4));
+        // Two entries share a lemma: a row without a homograph number cannot pick one.
+        p.add_lexeme("lari", "river").unwrap();
+        let (amb, _) = p.import_lexicon_rows(&[row("lari", "stream")]).unwrap();
+        assert_eq!(amb.ambiguous, vec!["lari".to_string()]);
+        // A sense's domains and example come in with it; an id that is no domain is skipped.
+        let rows = vec![
+            crate::DomainRow { code: "1".into(), guid: "63403699-07C1-43F3-A47C-069D6E4316E5".into(), label: "Universe".into(), description: String::new() },
+            crate::DomainRow { code: "1.1".into(), guid: "999581C4-1611-4ACB-AE1B-5E6C1DFE6F0C".into(), label: "Sky".into(), description: String::new() },
+        ];
+        p.import_semantic_domains("semdom:v4", &rows).unwrap();
+        let sky = crate::domain_id("999581C4-1611-4ACB-AE1B-5E6C1DFE6F0C").unwrap();
+        let langit = LexiconRow { domains: vec![sky.clone(), sky.clone(), dog.clone()], example: " langit  biru ".into(), example_translation: "a blue sky".into(), ..row("langit", "sky") };
+        let (r, _) = p.import_lexicon_rows(&[langit]).unwrap();
+        assert_eq!((r.entries, r.senses, r.domains, r.examples), (1, 1, 1, 1));
+        let lx = p.proj.by_lookup_key("lexeme", "langit").unwrap();
+        let sense = p.proj.ordered_children("lexeme", &lx[0], "sense").unwrap()[0].clone();
+        assert_eq!(p.sense_domains(&sense).unwrap().iter().map(|(_, d)| d.clone()).collect::<Vec<_>>(), vec![sky]);
+        let ex = p.examples(&sense).unwrap();
+        assert_eq!(ex.len(), 1);
+        assert_eq!((ex[0].sentence.as_str(), ex[0].translation.as_str()), ("langit biru", "a blue sky"));
+        drop(p);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -407,6 +608,12 @@ mod tests {
         assert_eq!(p.proj.field_str(&s1, "gloss:es").unwrap().as_deref(), Some("sol"));
         p.set_sense_text(&s1, "definition", "the star the earth goes round").unwrap();
         assert_eq!(p.proj.field_str(&s1, "definition").unwrap().as_deref(), Some("the star the earth goes round"));
+        p.set_sense_text(&s1, "notes", "check with the elders").unwrap();
+        assert_eq!(p.proj.field_str(&s1, "notes").unwrap().as_deref(), Some("check with the elders"));
+        assert!(p.set_sense_text(&s1, "gloss", "x").is_err());
+        p.set_lexeme_notes(&lex, "borrowed from Persian?").unwrap();
+        assert_eq!(p.proj.field_str(&lex, "notes").unwrap().as_deref(), Some("borrowed from Persian?"));
+        assert!(p.set_lexeme_notes(&s1, "x").is_err(), "only an entry");
         p.set_lexeme_field(&lex, "pos-of-speech", "n").unwrap();
         assert!(p.set_lexeme_field(&lex, "ws", "ws_x").is_err());
         assert!(p.set_lexeme_field(&lex, "lemma", "  ").is_err());
@@ -500,5 +707,194 @@ mod tests {
         assert_eq!(a.proj.count("conflicts").unwrap(), 0);
         std::fs::remove_dir_all(ra).ok();
         std::fs::remove_dir_all(rb).ok();
+    }
+}
+
+/// One row of a lexicon table (a spreadsheet of entries): an entry's lemma
+/// and one of its senses. Rows with the same lemma and homograph number are
+/// one entry with a sense per row.
+#[derive(Debug, Clone, Default)]
+pub struct LexiconRow {
+    pub lemma: String,
+    pub homograph: Option<u32>,
+    pub category: String,
+    pub citation: String,
+    pub gloss: String,
+    /// Glosses in other languages, by language tag (`gloss:<tag>`).
+    pub glosses: Vec<(String, String)>,
+    pub definition: String,
+    pub usage: String,
+    /// Semantic domains the sense is in, as domain entity ids (the caller
+    /// finds them by code or label); ids that name no live domain are skipped.
+    pub domains: Vec<String>,
+    /// An example sentence of the sense and its translation.
+    pub example: String,
+    pub example_translation: String,
+}
+
+/// What [`Project::import_lexicon_rows`] did.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct LexiconImport {
+    pub entries: usize,
+    pub senses: usize,
+    /// Links of the new senses to semantic domains.
+    pub domains: usize,
+    /// Example sentences of the new senses.
+    pub examples: usize,
+    /// Rows whose entry already has a sense with that gloss.
+    pub unchanged: usize,
+    /// Rows naming a lemma several entries share, with no homograph number to tell them apart.
+    pub ambiguous: Vec<String>,
+}
+
+/// Where a planned sense goes: an entry already in the project, or the
+/// n-th entry this import makes.
+enum Owner {
+    Existing(String),
+    New(usize),
+}
+
+impl Project {
+    /// Bring a lexicon table in, in one plain txn: a row whose lemma (and
+    /// homograph number, when given) names one existing entry adds its sense
+    /// there unless the entry already has a sense with that gloss (compared
+    /// trimmed and case-blind), and fills the entry's category or citation
+    /// only where it has none; any other row makes an entry, later rows of
+    /// the same lemma adding senses to it. So the same table twice writes
+    /// nothing. Text is NFC with spaces collapsed. The whole plan is worked
+    /// out before the txn opens.
+    pub fn import_lexicon_rows(&mut self, rows: &[LexiconRow]) -> Result<(LexiconImport, Option<CommitResult>), String> {
+        let tidy = |p: &Project, s: &str| p.proj.nfc(&s.split_whitespace().collect::<Vec<_>>().join(" "));
+        struct Entry {
+            owner_existing: Option<String>,
+            new_index: usize,
+            glosses: Vec<String>,
+            last_pos: String,
+        }
+        let mut report = LexiconImport::default();
+        let mut entries: std::collections::HashMap<(String, Option<u32>), Entry> = std::collections::HashMap::new();
+        let mut sets: Vec<(String, &'static str, String)> = Vec::new();
+        let mut new_entries: Vec<Vec<(&'static str, Value)>> = Vec::new();
+        let mut senses: Vec<(Owner, Vec<(String, Value)>, Vec<String>, Option<(String, String)>)> = Vec::new();
+        for row in rows {
+            let lemma = tidy(self, &row.lemma);
+            if lemma.is_empty() {
+                continue;
+            }
+            let gloss = tidy(self, &row.gloss);
+            let key = (wugs_model::lexicon_key(&lemma), row.homograph);
+            if !entries.contains_key(&key) {
+                let mut found = Vec::new();
+                for id in self.proj.by_lookup_key("lexeme", &key.0)? {
+                    if row.homograph.is_none() || self.proj.field_num(&id, "homograph")? == row.homograph.map(f64::from) {
+                        found.push(id);
+                    }
+                }
+                if found.len() > 1 {
+                    if !report.ambiguous.contains(&lemma) {
+                        report.ambiguous.push(lemma.clone());
+                    }
+                    continue;
+                }
+                let entry = if let Some(id) = found.into_iter().next() {
+                    let mut glosses = Vec::new();
+                    let mut last_pos = String::new();
+                    for sense in self.proj.ordered_children("lexeme", &id, "sense")? {
+                        glosses.push(self.proj.field_str(&sense, "gloss")?.unwrap_or_default().trim().to_lowercase());
+                        last_pos = last_pos.max(self.proj.field_str(&sense, "pos")?.unwrap_or_default());
+                    }
+                    for (field, value) in [("pos-of-speech", &row.category), ("citation", &row.citation)] {
+                        let value = tidy(self, value);
+                        if !value.is_empty() && self.proj.field_str(&id, field)?.unwrap_or_default().trim().is_empty() {
+                            sets.push((id.clone(), field, value));
+                        }
+                    }
+                    Entry { owner_existing: Some(id), new_index: 0, glosses, last_pos }
+                } else {
+                    let mut fields = vec![("lemma", Value::str(&lemma))];
+                    for (field, value) in [("pos-of-speech", &row.category), ("citation", &row.citation)] {
+                        let value = tidy(self, value);
+                        if !value.is_empty() {
+                            fields.push((field, Value::str(&value)));
+                        }
+                    }
+                    if let Some(n) = row.homograph.filter(|n| *n > 0) {
+                        fields.push(("homograph", Value::Num(f64::from(n))));
+                    }
+                    new_entries.push(fields);
+                    Entry { owner_existing: None, new_index: new_entries.len() - 1, glosses: Vec::new(), last_pos: String::new() }
+                };
+                entries.insert(key.clone(), entry);
+            }
+            let entry = entries.get_mut(&key).expect("inserted above");
+            let folded = gloss.to_lowercase();
+            if entry.glosses.contains(&folded) {
+                report.unchanged += 1;
+                continue;
+            }
+            let pos = after(&entry.last_pos);
+            let mut fields = vec![("gloss".to_string(), Value::str(&gloss)), ("pos".to_string(), Value::str(&pos))];
+            for (tag, value) in &row.glosses {
+                let value = tidy(self, value);
+                if !value.is_empty() {
+                    fields.push((gloss_field(Some(tag))?, Value::str(&value)));
+                }
+            }
+            for (field, value) in [("definition", &row.definition), ("usage", &row.usage)] {
+                let value = tidy(self, value);
+                if !value.is_empty() {
+                    fields.push((field.to_string(), Value::str(&value)));
+                }
+            }
+            let owner = match &entry.owner_existing {
+                Some(id) => Owner::Existing(id.clone()),
+                None => Owner::New(entry.new_index),
+            };
+            let mut domains = Vec::new();
+            for d in &row.domains {
+                if !domains.contains(d) && self.proj.entity_kind(d)?.as_deref() == Some("domain") && !self.proj.is_tombstoned(d)? {
+                    domains.push(d.clone());
+                }
+            }
+            let example = tidy(self, &row.example);
+            let translation = tidy(self, &row.example_translation);
+            // An example the editor could not hold either (over 2000 characters) is left out.
+            let example = (!example.is_empty() && example.chars().count() <= 2000 && translation.chars().count() <= 2000).then_some((example, translation));
+            report.domains += domains.len();
+            report.examples += usize::from(example.is_some());
+            senses.push((owner, fields, domains, example));
+            entry.glosses.push(folded);
+            entry.last_pos = pos;
+        }
+        report.entries = new_entries.len();
+        report.senses = senses.len();
+        if sets.is_empty() && new_entries.is_empty() && senses.is_empty() {
+            return Ok((report, None));
+        }
+        let mut t = self.intent("import-lexicon");
+        for (id, field, value) in &sets {
+            t.set("lexeme", id, SCOPE_LEXICON, field, Value::str(value))?;
+        }
+        let made: Vec<String> = new_entries.into_iter().map(|fields| t.create("lexeme", "lex", SCOPE_LEXICON, fields)).collect();
+        for (owner, fields, domains, example) in senses {
+            let lexeme = match owner {
+                Owner::Existing(id) => id,
+                Owner::New(i) => made[i].clone(),
+            };
+            let mut all = vec![("lexeme", Value::str(&lexeme))];
+            all.extend(fields.iter().map(|(f, v)| (f.as_str(), v.clone())));
+            let sense = t.create("sense", "sen", SCOPE_LEXICON, all);
+            for d in domains {
+                t.create("sense-domain", "sdm", SCOPE_LEXICON, vec![("sense", Value::str(&sense)), ("domain", Value::str(&d))]);
+            }
+            if let Some((sentence, translation)) = example {
+                let mut fields = vec![("sense", Value::str(&sense)), ("pos", Value::str(&after(""))), ("sentence", Value::str(&sentence))];
+                if !translation.is_empty() {
+                    fields.push(("translation", Value::str(&translation)));
+                }
+                t.create("example", "exm", SCOPE_LEXICON, fields);
+            }
+        }
+        Ok((report, Some(t.commit()?)))
     }
 }

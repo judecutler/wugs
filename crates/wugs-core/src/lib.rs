@@ -20,17 +20,28 @@ use wugs_validate::{default_validators, has_hold, run_all, Validator};
 
 pub mod assist;
 pub mod conflicts;
+pub mod converted;
+pub mod examples;
+pub mod facsimile;
+pub mod field_sessions;
+pub mod pronunciations;
+pub mod relations;
 mod elicitation;
 mod gloss;
+pub mod language;
+pub mod metadata;
+pub mod notes;
+pub mod topics;
 mod lexicon;
 pub mod paradigms;
+pub mod parse;
 pub mod people;
 mod segments;
 pub mod settings;
 pub use wugs_validate::{Finding, Severity};
 pub use gloss::{lcs_pairs, AppliedToUnanalysed, LexiconMatch, MorphSpec, Retokenized, Suggestion};
 pub use segments::{SegmentCheck, SegmentState, MACHINE_SEGMENT_INTENT};
-pub use lexicon::{domain_id, DomainRow, ImportedDomains};
+pub use lexicon::{domain_id, DomainRow, ImportedDomains, LexiconImport, LexiconRow};
 pub use elicitation::{concept_id, concept_list_id, ConceptRow, ImportedConcepts};
 
 /// Fixed project-level scopes (DATA-MODEL.md §4). Source/text scopes use the
@@ -48,6 +59,13 @@ pub struct WrittenRow<'a> {
     pub translation: &'a str,
     /// `(x.<name>, value)` cells kept on the segment.
     pub extras: Vec<(String, String)>,
+    /// Its start and end in milliseconds, when the source timed it (a
+    /// subtitle cue, a table with start and end columns); else untimed.
+    pub span: Option<(f64, f64)>,
+    /// The track the segment goes on, when not the import's own (a
+    /// transcript with a track per speaker, as CHAT keeps them). Such a row
+    /// takes no translation.
+    pub tier: Option<&'a str>,
 }
 
 pub struct Project {
@@ -782,6 +800,12 @@ pub struct Txn<'a> {
 }
 
 impl<'a> Txn<'a> {
+    /// The id of the op written last, so a record can name it (a machine
+    /// write's provenance keyed by its op, as speech assist and taggers do).
+    pub fn last_op_id(&self) -> Option<&str> {
+        self.ops.last().map(|o| o.id.as_str())
+    }
+
     pub fn with_session(mut self, session: &str) -> Self {
         self.session = Some(session.to_string());
         self
@@ -837,6 +861,14 @@ impl<'a> Txn<'a> {
         let id = new_id(prefix);
         self.push_create(entity, &id, &id, fields);
         id
+    }
+
+    /// Create an entity under an id the caller made with
+    /// [`wugs_model::new_id`], so a value written in an earlier create of
+    /// the same txn can name it (a CoNLL-U sentence's `analysis` names its
+    /// tokens, which name the sentence). The id must be fresh.
+    pub fn create_with_id(&mut self, entity: &str, id: &str, scope: &str, fields: Vec<(&str, Value)>) {
+        self.push_create(entity, id, scope, fields);
     }
 
     /// The one path every create op takes, so no create skips NFC.
@@ -1093,7 +1125,7 @@ impl Project {
     /// A written text in one txn (a corpus document): the text and one
     /// untimed segment per unit on `tier`, in order. Empty units are left out.
     pub fn import_written_text(&mut self, title: &str, tier: &str, units: &[&str]) -> Result<(String, CommitResult), String> {
-        let rows: Vec<WrittenRow> = units.iter().map(|u| WrittenRow { text: u, translation: "", extras: Vec::new() }).collect();
+        let rows: Vec<WrittenRow> = units.iter().map(|u| WrittenRow { text: u, translation: "", extras: Vec::new(), span: None, tier: None }).collect();
         self.import_written_rows(title, tier, None, &rows)
     }
 
@@ -1111,11 +1143,23 @@ impl Project {
         if let Some(tt) = translation_tier {
             self.require_paired_tier(tt, tier)?;
         }
+        for row in rows {
+            if let Some(own) = row.tier {
+                self.require(own, "tier")?;
+                if !row.translation.trim().is_empty() {
+                    return Err("a row on a track of its own cannot carry a translation".into());
+                }
+            }
+        }
         let mut t = self.intent("import-written-text");
         let id = t.create_scope_root("text", "txt", vec![("title", Value::str(title))]);
         for (i, row) in rows.iter().filter(|r| !r.text.trim().is_empty()).enumerate() {
             let pos = wugs_model::pos_seq(i);
-            let mut fields = vec![("text", Value::str(&id)), ("tier", Value::str(tier)), ("pos", Value::str(&pos)), ("content", Value::str(row.text.trim()))];
+            let mut fields = vec![("text", Value::str(&id)), ("tier", Value::str(row.tier.unwrap_or(tier))), ("pos", Value::str(&pos)), ("content", Value::str(row.text.trim()))];
+            if let Some((start, end)) = row.span.filter(|(a, b)| a.is_finite() && b.is_finite() && *a >= 0.0 && b > a) {
+                fields.push(("start", Value::Num(start.round())));
+                fields.push(("end", Value::Num(end.round())));
+            }
             for (name, value) in &row.extras {
                 if name.starts_with("x.") && !value.is_empty() {
                     fields.push((name.as_str(), Value::str(value)));
@@ -1164,6 +1208,50 @@ impl Project {
         );
         let res = t.commit()?;
         Ok((id, res))
+    }
+
+    /// Several translations on `tier` in one plain `add-translations` txn:
+    /// each `(segment, index, content)` as `add_translation` writes it. A
+    /// segment that already has a live translation there, or empty content,
+    /// is skipped; returns how many were written.
+    pub fn add_translations(&mut self, text: &str, tier: &str, rows: &[(String, usize, String)]) -> Result<(usize, Option<CommitResult>), String> {
+        let mut checked: Vec<String> = Vec::new();
+        let mut keep = Vec::new();
+        for (segment, index, content) in rows {
+            let content = content.trim();
+            if content.is_empty() {
+                continue;
+            }
+            self.require_in_text(segment, "segment", text)?;
+            let own = self.proj.field_str(segment, "tier")?.unwrap_or_default();
+            if !checked.contains(&own) {
+                self.require_paired_tier(tier, &own)?;
+                checked.push(own);
+            }
+            let mut has = false;
+            for other in self.proj.children_by_ref("parent", segment, "segment")? {
+                if self.proj.field_str(&other, "tier")?.as_deref() == Some(tier) && !self.proj.is_tombstoned(&other)? {
+                    has = true;
+                }
+            }
+            if !has {
+                keep.push((segment.as_str(), *index, content));
+            }
+        }
+        if keep.is_empty() {
+            return Ok((0, None));
+        }
+        let mut t = self.intent("add-translations");
+        for (segment, index, content) in &keep {
+            t.create(
+                "segment",
+                "seg",
+                text,
+                vec![("text", Value::str(text)), ("tier", Value::str(tier)), ("pos", Value::str(&wugs_model::pos_seq(*index))), ("content", Value::str(content)), ("parent", Value::str(segment))],
+            );
+        }
+        let res = t.commit()?;
+        Ok((keep.len(), Some(res)))
     }
 
     /// Returns the new segment's id together with the commit's findings, so
@@ -1262,6 +1350,63 @@ impl Project {
         let id = t.create("tier", "tir", SCOPE_CONFIG, fields);
         let res = t.commit()?;
         Ok((id, res))
+    }
+
+    /// Rename a track and set the language its text is in (a BCP 47 tag such
+    /// as `en` or `tpi`, or a Glottocode; empty clears it), in one resolving
+    /// txn writing only what changed. The language is what exports name
+    /// translations by (CoNLL-U `# text_<lang>`, TEI `xml:lang`, the parallel
+    /// corpus, CLDF's Meta_Language_ID).
+    pub fn set_tier_details(&mut self, tier: &str, name: &str, language: &str) -> Result<Option<CommitResult>, String> {
+        self.require(tier, "tier")?;
+        let name = self.proj.nfc(name.trim());
+        if name.is_empty() {
+            return Err("a track needs a name".into());
+        }
+        if name.chars().count() > 120 {
+            return Err("a track's name is kept up to 120 characters".into());
+        }
+        let language = language.trim();
+        let tag = |l: &str| {
+            let mut parts = l.split('-');
+            let first = parts.next().unwrap_or_default();
+            (2..=3).contains(&first.len()) && first.chars().all(|c| c.is_ascii_alphabetic()) && parts.all(|p| (1..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
+        };
+        if !language.is_empty() && !tag(language) && !crate::language::valid_glottocode(language) {
+            return Err(format!("«{language}» is not a language code: write a code such as en, es or tpi (BCP 47), or a Glottocode such as stan1293"));
+        }
+        let now_name = self.proj.field_str(tier, "name")?.unwrap_or_default();
+        let now_lang = self.proj.field_text(tier, "language")?.unwrap_or_default();
+        if now_name == name && now_lang == language {
+            return Ok(None);
+        }
+        let mut t = self.intent("set-tier").resolving();
+        if now_name != name {
+            t.set("tier", tier, SCOPE_CONFIG, "name", Value::str(&name))?;
+        }
+        if now_lang != language {
+            t.set("tier", tier, SCOPE_CONFIG, "language", if language.is_empty() { Value::Null } else { Value::str(language) })?;
+        }
+        t.commit().map(Some)
+    }
+
+    /// Who speaks on a track: a live person of the People panel, or none.
+    /// One resolving `set-tier-speaker` txn; unchanged writes nothing. The
+    /// person's details (sex, born, languages) then reach exports that ask
+    /// about speakers (the speech dataset's `spk2gender`).
+    pub fn set_tier_speaker(&mut self, tier: &str, person: Option<&str>) -> Result<Option<CommitResult>, String> {
+        self.require(tier, "tier")?;
+        if let Some(person) = person {
+            if self.proj.entity_kind(person)?.as_deref() != Some("person") || self.proj.is_tombstoned(person)? {
+                return Err("that person is not in the People panel".into());
+            }
+        }
+        if self.proj.field_text(tier, "speaker")?.as_deref() == person {
+            return Ok(None);
+        }
+        let mut t = self.intent("set-tier-speaker").resolving();
+        t.set("tier", tier, SCOPE_CONFIG, "speaker", person.map_or(Value::Null, Value::str))?;
+        t.commit().map(Some)
     }
 
     /// A translation track paired with `parent_tier`: a symbolic
@@ -1474,6 +1619,21 @@ impl Project {
     /// The recording a text was transcribed from (`source` on the text, a
     /// ref), or none. A person's choice, so a resolving write; in the
     /// text's own scope, since it is part of the text.
+    /// A text's title, NFC with spaces collapsed; resolving. None when it already reads so.
+    pub fn set_text_title(&mut self, text: &str, title: &str) -> Result<Option<CommitResult>, String> {
+        self.require(text, "text")?;
+        let title = self.proj.nfc(&title.split_whitespace().collect::<Vec<_>>().join(" "));
+        if title.is_empty() {
+            return Err("a title needs some text".into());
+        }
+        if self.proj.field_str(text, "title")?.as_deref() == Some(title.as_str()) {
+            return Ok(None);
+        }
+        let mut t = self.intent("set-text-title").resolving();
+        t.set("text", text, text, "title", Value::str(&title))?;
+        t.commit().map(Some)
+    }
+
     pub fn set_text_source(&mut self, text: &str, source: Option<&str>) -> Result<CommitResult, String> {
         self.require(text, "text")?;
         if let Some(s) = source {
@@ -1596,6 +1756,35 @@ impl Project {
         );
         t.commit()?;
         Ok(id)
+    }
+
+    /// The audio blob behind a source: its first audio track's blob (lowest
+    /// track id, so every device picks the same one), else the source's own.
+    pub fn audio_blob(&self, source: &str) -> Result<String, String> {
+        if self.proj.entity_kind(source)?.as_deref() != Some("source") || self.proj.is_tombstoned(source)? {
+            return Err(format!("no source {source}"));
+        }
+        let mut tracks = self.proj.children_by_ref("source", source, "media-track")?;
+        tracks.sort();
+        for track in tracks {
+            if self.proj.field_str(&track, "kind")?.as_deref() == Some("audio") {
+                if let Some(blob) = self.proj.field_str(&track, "blob")? {
+                    return Ok(blob);
+                }
+            }
+        }
+        self.proj.field_str(source, "blob")?.ok_or_else(|| "this source has no audio file attached".to_string())
+    }
+
+    /// The recording a text was transcribed from (its `source`), when that is
+    /// a live source with audio: `(source, its audio blob)`. A cleared link,
+    /// a deleted source or one without audio is none.
+    pub fn text_recording(&self, text: &str) -> Result<Option<(String, String)>, String> {
+        let Some(src) = self.proj.field_str(text, "source")? else { return Ok(None) };
+        if self.proj.entity_kind(&src)?.as_deref() != Some("source") || self.proj.is_tombstoned(&src)? {
+            return Ok(None);
+        }
+        Ok(self.audio_blob(&src).ok().map(|blob| (src, blob)))
     }
 
     /// The orthography sandbox (PRD §7): test a charset against everything
@@ -2184,11 +2373,48 @@ mod tests {
     }
 
     #[test]
+    fn document_metadata_is_set_cleared_and_imported_once() {
+        let (root, mut p) = temp_project("prs_Alice");
+        let a = p.create_text("News one").unwrap();
+        let b = p.create_text("Story").unwrap();
+        let (key, _) = p.set_text_metadata(&a, "Text Genre", " news\n wire ").unwrap();
+        assert_eq!(key, "text_genre");
+        assert_eq!(p.text_metadata(&a).unwrap(), vec![("text_genre".to_string(), "news wire".to_string())]);
+        assert!(p.set_text_metadata(&a, "2020", "x").is_err(), "a key needs a letter first");
+        let rows = vec![
+            (a.clone(), "author".to_string(), "A. Writer".to_string()),
+            (b.clone(), "Text Genre".to_string(), "story".to_string()),
+            (b.clone(), "date".to_string(), String::new()),
+        ];
+        assert_eq!(p.import_text_metadata(&rows).unwrap().0, 2);
+        assert_eq!(p.import_text_metadata(&rows).unwrap().0, 0, "the same table again writes nothing");
+        assert_eq!(p.metadata_keys().unwrap(), vec![("author".to_string(), 1), ("text_genre".to_string(), 2)]);
+        p.set_text_metadata(&a, "text_genre", "").unwrap();
+        assert_eq!(p.text_metadata(&a).unwrap(), vec![("author".to_string(), "A. Writer".to_string())], "an empty value clears");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn tier_role_and_language_are_stored_and_checked_only_for_presence() {
         let (root, mut p) = temp_project("prs_Alice");
         let (id, _) = p.add_tier("English", "time-aligned", Some("translation"), Some("lng_EN")).unwrap();
         assert_eq!(p.proj.field_str(&id, "role").unwrap().as_deref(), Some("translation"));
         assert_eq!(p.proj.field_str(&id, "language").unwrap().as_deref(), Some("lng_EN"));
+        assert!(p.set_tier_details(&id, "  ", "").is_err(), "a track needs a name");
+        assert!(p.set_tier_details(&id, "English", "English").is_err(), "a name is no language code");
+        assert!(p.set_tier_details(&id, "English", "en-GB").unwrap().is_some());
+        assert_eq!((p.proj.field_str(&id, "name").unwrap().as_deref(), p.proj.field_str(&id, "language").unwrap().as_deref()), (Some("English"), Some("en-GB")));
+        assert!(p.set_tier_details(&id, "English", "en-GB").unwrap().is_none(), "unchanged writes nothing");
+        p.set_tier_details(&id, "English", "stan1293").unwrap();
+        p.set_tier_details(&id, "English", "").unwrap();
+        assert_eq!(p.proj.field_text(&id, "language").unwrap(), None, "cleared");
+        let person = p.add_named_person("Ana Sefo", &[]).unwrap();
+        assert!(p.set_tier_speaker(&id, Some(&id)).is_err(), "only a person speaks");
+        assert!(p.set_tier_speaker(&id, Some(&person)).unwrap().is_some());
+        assert_eq!(p.proj.field_text(&id, "speaker").unwrap().as_deref(), Some(person.as_str()));
+        assert!(p.set_tier_speaker(&id, Some(&person)).unwrap().is_none(), "unchanged writes nothing");
+        p.set_tier_speaker(&id, None).unwrap();
+        assert_eq!(p.proj.field_text(&id, "speaker").unwrap(), None);
         let (kit, _) = p.add_tier("Phones", "time-aligned", Some("phonetic"), None).unwrap();
         assert_eq!(p.proj.field_str(&kit, "role").unwrap().as_deref(), Some("phonetic"), "core never interprets the vocabulary");
         assert!(p.add_tier("x", "time-aligned", Some(" "), None).is_err());
@@ -2665,15 +2891,35 @@ mod tests {
     }
 
     #[test]
+    fn written_rows_can_each_name_their_track() {
+        let (root, mut p) = temp_project("prs_Alice");
+        let (chi, _) = p.add_tier("CHI", "time-aligned", Some("transcription"), None).unwrap();
+        let (mot, _) = p.add_tier("MOT", "time-aligned", Some("transcription"), None).unwrap();
+        let rows = [
+            WrittenRow { text: "look", translation: "", extras: Vec::new(), span: Some((0.0, 900.0)), tier: Some(&mot) },
+            WrittenRow { text: "ball", translation: "", extras: Vec::new(), span: Some((1000.0, 1500.0)), tier: Some(&chi) },
+        ];
+        let (txt, _) = p.import_written_rows("Turns", &chi, None, &rows).unwrap();
+        let segs = p.proj.ordered_children("text", &txt, "segment").unwrap();
+        let tiers: Vec<_> = segs.iter().map(|s| p.proj.field_str(s, "tier").unwrap().unwrap()).collect();
+        assert_eq!(tiers, [mot.clone(), chi.clone()], "each row on its own track, in file order");
+        let bad = [WrittenRow { text: "a", translation: "b", extras: Vec::new(), span: None, tier: Some(&mot) }];
+        assert!(p.import_written_rows("X", &chi, None, &bad).is_err(), "no translation on a row's own track");
+        let missing = [WrittenRow { text: "a", translation: "", extras: Vec::new(), span: None, tier: Some(&txt) }];
+        assert!(p.import_written_rows("X", &chi, None, &missing).is_err(), "a row's track must be a tier");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn written_rows_pair_their_translations_by_parent() {
         let (root, mut p) = temp_project("prs_Alice");
         let (tier, _) = p.add_tier("utterance", "time-aligned", Some("transcription"), None).unwrap();
         let (timed, _) = p.add_tier("translation", "time-aligned", Some("translation"), None).unwrap();
         let (free, _) = p.add_translation_tier("translation", &tier).unwrap();
         let rows = [
-            WrittenRow { text: "kesi bara", translation: "the dog runs", extras: vec![("x.csv.speaker".into(), "A".into())] },
-            WrittenRow { text: "  ", translation: "orphan", extras: Vec::new() },
-            WrittenRow { text: "lo", translation: " ", extras: Vec::new() },
+            WrittenRow { text: "kesi bara", translation: "the dog runs", extras: vec![("x.csv.speaker".into(), "A".into())], span: None, tier: None },
+            WrittenRow { text: "  ", translation: "orphan", extras: Vec::new(), span: None, tier: None },
+            WrittenRow { text: "lo", translation: " ", extras: Vec::new(), span: Some((1200.4, 2500.0)), tier: None },
         ];
         let (txt, _) = p.import_written_rows("Sentences", &tier, Some(&free), &rows).unwrap();
         let segs = p.proj.ordered_children("text", &txt, "segment").unwrap();
@@ -2684,6 +2930,8 @@ mod tests {
         assert_eq!(p.proj.field_str(&translations[0], "content").unwrap().as_deref(), Some("the dog runs"));
         assert_eq!(p.proj.field_str(&translations[0], "parent").unwrap().as_deref(), Some(main[0].as_str()));
         assert_eq!(p.proj.field_str(&main[0], "x.csv.speaker").unwrap().as_deref(), Some("A"));
+        assert_eq!(p.proj.field_num(&main[0], "start").unwrap(), None, "an untimed row stays untimed");
+        assert_eq!((p.proj.field_num(&main[1], "start").unwrap(), p.proj.field_num(&main[1], "end").unwrap()), (Some(1200.0), Some(2500.0)), "a timed row keeps its span");
         assert!(p.import_written_rows("Y", &tier, Some(&txt), &rows).is_err(), "a translation tier must be a tier");
         assert!(p.import_written_rows("Y", &tier, Some(&timed), &rows).is_err(), "a time-aligned track cannot hold paired translations");
         let lo = main[1].clone();

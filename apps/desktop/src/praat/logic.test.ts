@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changeSummary, notBroughtBack, PAD_MS, praatRange } from "./logic.ts";
+import { changeSummary, notBroughtBack, overlayTitle, PAD_MS, praatRange } from "./logic.ts";
 
 test("a selected segment opens with a second either side, inside the recording", () => {
   const visible = { startMs: 0, endMs: 10_000 };
@@ -27,4 +27,11 @@ test("what stays out of wugs is listed with counts", () => {
     "Tier added in Praat",
     "Segment deleted in wugs since it went to Praat (2)",
   ]);
+});
+
+test("without Praat, the overlays say they are wugs's own analysis", () => {
+  for (const kind of ["pitch", "intensity", "formants"] as const) {
+    assert.match(overlayTitle(kind, false), /built-in/);
+    assert.match(overlayTitle(kind, true), /your Praat/);
+  }
 });

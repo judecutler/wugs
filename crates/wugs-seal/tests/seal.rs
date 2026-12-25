@@ -152,6 +152,10 @@ fn bag_verifies_and_its_exports_reimport() {
     wugs_flex::import_lift(&mut d, &read(&bag, "data/exports/lift/lexicon.lift")).unwrap();
     assert_eq!(live(&d, "lexeme").len(), lexemes.len());
     assert_eq!(live(&d, "sense").len(), live(&f.project, "sense").len());
+
+    // The lexicon as a CLDF dataset too: one entry row per live lexeme.
+    json::parse(&read(&bag, "data/exports/cldf/Dictionary-metadata.json")).unwrap();
+    assert_eq!(read(&bag, "data/exports/cldf/entries.csv").lines().count(), lexemes.len() + 1);
 }
 
 #[test]
@@ -309,6 +313,7 @@ fn metadata_reparses_and_names_the_project_and_texts() {
     assert!(olac.child("dc:title").is_some_and(|t| !t.text.is_empty()));
     assert!(olac.child("dc:date").is_some());
     assert!(olac.child("dc:language").is_none(), "no language entities, so no dc:language");
+    assert!(olac.child("dcterms:spatial").is_none(), "no coordinates, so no place");
 
     let imdi = wugs_xml::parse(&read(&bag, "data/metadata/imdi.xml")).unwrap();
     assert_eq!(imdi.name, "METATRANSCRIPT");
@@ -363,6 +368,13 @@ fn people_consent_and_languages_reach_the_metadata() {
     let olac = wugs_xml::parse(&read(&bag, "data/metadata/olac.xml")).unwrap();
     let lang = olac.child("dc:language").unwrap();
     assert_eq!((lang.text.as_str(), lang.attr("olac:code")), ("Turkish", Some("tur")));
+
+    // The project's own title wins once it is set.
+    f.project.set_setting(wugs_seal::PROJECT_TITLE, "Turkish market speech").unwrap();
+    let bag2 = temp_dir("bag-titled");
+    seal(&f.project, &bag2, &SealOptions::default()).unwrap();
+    let olac2 = wugs_xml::parse(&read(&bag2, "data/metadata/olac.xml")).unwrap();
+    assert_eq!(olac2.child("dc:title").unwrap().text, "Turkish market speech");
 
     let access = json::parse(&read(&bag, "data/metadata/access.json")).unwrap();
     let list = |k: &str| match access.get(k) {
@@ -826,4 +838,47 @@ fn a_bag_names_the_license_of_loaded_reference_lists() {
     let notice = read(&bag, "data/metadata/third-party.txt");
     assert!(notice.contains("SIL Semantic Domains") && notice.contains("by-sa/4.0"), "{notice}");
     assert!(verify(&bag).is_ok());
+}
+
+#[test]
+fn imdi_sessions_carry_details_and_actors() {
+    let root = temp_dir("imdi-project");
+    let mut p = Project::open(&root, "prs_Ana").unwrap();
+    let text = p.create_text("Market talk").unwrap();
+    p.set_text_metadata(&text, "Date", "2026-11-03").unwrap();
+    p.set_text_metadata(&text, "Place", "Kelani market").unwrap();
+    p.set_text_metadata(&text, "Genre", "conversation").unwrap();
+    let ana = p.add_named_person("Ana Reyes", &["speaker".to_string()]).unwrap();
+    p.set_person_detail(&ana, "born", "1958").unwrap();
+    p.set_person_detail(&ana, "languages", "Kanu, Tok Pisin").unwrap();
+    p.add_consent(&ana, &text, &[("archive-ok".to_string(), Some(true))], "2026-11-03").unwrap();
+    // A person with no record covering the text is not one of its actors.
+    p.add_named_person("Ben", &[]).unwrap();
+    let bag = temp_dir("bag");
+    seal(&p, &bag, &SealOptions::default()).unwrap();
+    let imdi = wugs_xml::parse(&read(&bag, "data/metadata/imdi.xml")).unwrap();
+    let s = imdi.children_named("Session").next().unwrap();
+    assert_eq!(s.child("Date").unwrap().text, "2026-11-03");
+    let group = s.child("MDGroup").unwrap();
+    assert_eq!(group.child("Location").unwrap().child("Address").unwrap().text, "Kelani market");
+    assert_eq!(group.child("Content").unwrap().child("Genre").unwrap().text, "conversation");
+    let actors: Vec<_> = group.child("Actors").unwrap().children_named("Actor").collect();
+    assert_eq!(actors.len(), 1);
+    assert_eq!(actors[0].child("Role").unwrap().text, "speaker");
+    assert_eq!(actors[0].child("FullName").unwrap().text, "Ana Reyes");
+    assert_eq!(actors[0].child("BirthDate").unwrap().text, "1958");
+    assert_eq!(actors[0].child("Languages").unwrap().child("Description").unwrap().text, "Kanu, Tok Pisin");
+}
+
+#[test]
+fn recording_sites_go_in_the_olac_record() {
+    let mut f = fixture();
+    let texts = live(&f.project, "text");
+    f.project.set_text_metadata(&texts[0], "coordinates", "8.51 S, 115.26 E").unwrap();
+    let bag = temp_dir("bag");
+    seal(&f.project, &bag, &SealOptions::default()).unwrap();
+    let olac = wugs_xml::parse(&read(&bag, "data/metadata/olac.xml")).unwrap();
+    let spatial = olac.child("dcterms:spatial").expect("a place");
+    assert_eq!(spatial.attr("xsi:type"), Some("dcterms:Point"));
+    assert!(spatial.text.starts_with("east=115.26000; north=-8.51000; name="), "{}", spatial.text);
 }

@@ -4,19 +4,45 @@ import { conflictsPanel } from "./conflicts";
 import { devicesPanel } from "./devices";
 import { elicitPanel } from "./elicit";
 import { collocatesPanel } from "./collocates";
+import { similarPanel } from "./similar";
+import { collexemesPanel } from "./collexemes";
 import { keywordsPanel } from "./keywords";
+import { checksPanel } from "./checks";
 import { frequenciesPanel } from "./frequencies";
 import { glossPanel } from "./gloss";
 import { helpPanel } from "./help";
+import { interlinearPanel } from "./interlinear";
 import { kitsPanel } from "./kits";
 import { lexiconPanel } from "./lexicon";
 import { mediaPanel } from "./media";
 import type { PanelDef } from "./panel";
 import { peoplePanel } from "./people";
 import { searchPanel } from "./search";
+import { soundsPanel } from "./sounds";
+import { signsPanel } from "./signs";
+import { facsimilePanel } from "./facsimile";
+import { sentencePanel } from "./sentence";
 import { textsPanel } from "./texts";
 import { timelinePanel } from "./timeline";
 import { transcribePanel } from "./transcribe";
+import { typologyPanel } from "./typology";
+import { progressPanel } from "./progress";
+import { affixesPanel } from "./affixes";
+import { wordTypesPanel } from "./wordtypes";
+import { notesPanel } from "./notes";
+import { topicsPanel } from "./topics";
+import { wordSketchPanel } from "./wordsketch";
+import { wordOrderPanel } from "./wordorder";
+import { sentencesPanel } from "./sentences";
+import { soundChangesPanel } from "./soundchanges";
+import { comparePanel } from "./compare";
+import { orthographyPanel } from "./orthography";
+import { vowelsPanel } from "./vowels";
+import { contoursPanel } from "./contours";
+import { durationsPanel } from "./durations";
+import { agreementPanel } from "./agreement";
+import { turnsPanel } from "./turns";
+import { sessionsPanel } from "./sessions";
 
 /** Every panel a layout may name. The key is both the dockview component
  * name and the panel id: each panel exists at most once. */
@@ -26,13 +52,39 @@ export const PANELS = {
   texts: textsPanel,
   transcribe: transcribePanel,
   gloss: glossPanel,
+  sentence: sentencePanel,
+  interlinear: interlinearPanel,
   lexicon: lexiconPanel,
   elicit: elicitPanel,
   search: searchPanel,
   concordance: concordancePanel,
   frequencies: frequenciesPanel,
   collocates: collocatesPanel,
+  similar: similarPanel,
+  collexemes: collexemesPanel,
   keywords: keywordsPanel,
+  checks: checksPanel,
+  vowels: vowelsPanel,
+  contours: contoursPanel,
+  durations: durationsPanel,
+  agreement: agreementPanel,
+  turns: turnsPanel,
+  sessions: sessionsPanel,
+  sounds: soundsPanel,
+  signs: signsPanel,
+  facsimile: facsimilePanel,
+  typology: typologyPanel,
+  progress: progressPanel,
+  affixes: affixesPanel,
+  wordtypes: wordTypesPanel,
+  notes: notesPanel,
+  topics: topicsPanel,
+  wordsketch: wordSketchPanel,
+  wordorder: wordOrderPanel,
+  sentences: sentencesPanel,
+  soundchanges: soundChangesPanel,
+  compare: comparePanel,
+  orthography: orthographyPanel,
   assist: assistPanel,
   people: peoplePanel,
   conflicts: conflictsPanel,

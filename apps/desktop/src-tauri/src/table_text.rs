@@ -15,6 +15,11 @@
 //!   not a column of yes/no marks; its cell becomes the row's translation,
 //!   a segment on a translation track paired with the row's segment. A
 //!   gloss column stays a kept column: it may hold morpheme glosses.
+//! - **Times:** columns named start and end (or begin, start time, end
+//!   time, tmin, tmax) whose every filled cell is a time (seconds, or
+//!   `h:mm:ss.mmm` as subtitles write it) time each row whose two cells hold
+//!   one, end after start; the rest stay untimed. A table wugs wrote reads
+//!   back with its times.
 //! - **Every other column is kept** on its row's segment as `x.csv.<header>`
 //!   (the header lower-cased, spaces and punctuation as `-`), so speaker,
 //!   date or genre columns stay with their sentences.
@@ -30,6 +35,8 @@ const TRANSLATION_NAMES: [&str; 6] = ["gloss", "translation", "free", "english",
 /// Names of the translation column, most preferred first (`translation…` also matches by prefix).
 const TRANSLATION_COLUMN: [&str; 7] = ["translation", "translations", "free translation", "free", "translated", "english", "meaning"];
 const GROUP_NAMES: [&str; 6] = ["document", "doc", "text_id", "file", "title", "source"];
+const START_NAMES: [&str; 6] = ["start", "begin", "start time", "start_time", "starttime", "tmin"];
+const END_NAMES: [&str; 5] = ["end", "end time", "end_time", "endtime", "tmax"];
 
 #[derive(Debug, PartialEq)]
 pub struct Row {
@@ -38,6 +45,8 @@ pub struct Row {
     pub translation: String,
     /// `(x.csv.<header>, value)` for the other columns.
     pub extras: Vec<(String, String)>,
+    /// Start and end in milliseconds from the start and end columns.
+    pub span: Option<(f64, f64)>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -139,7 +148,84 @@ fn numeric(cells: &[&str]) -> bool {
     !non_empty.is_empty() && non_empty.iter().all(|c| c.chars().all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | ':' | ',' | '-' | '+')))
 }
 
-pub fn parse(input: &str, tabs: bool) -> Result<Table, String> {
+/// Spreadsheet files read as tables, by extension.
+pub const SPREADSHEETS: [&str; 5] = ["xlsx", "xlsm", "xlsb", "xls", "ods"];
+/// The largest table file read.
+const MAX_TABLE_FILE: u64 = 50_000_000;
+/// Rows read from a spreadsheet's sheet.
+const MAX_SHEET_ROWS: usize = 200_000;
+
+/// Whether a path names a spreadsheet (Excel or OpenDocument).
+pub fn is_spreadsheet(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| SPREADSHEETS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// A table file's text and whether it is tab-separated: a spreadsheet's
+/// first sheet with anything in it, as tab-separated text (each cell's tabs
+/// and line breaks as spaces, whole numbers without `.0`), else the file
+/// decoded as UTF-8/16 or Windows-1252, tab-separated when its extension is
+/// one of `tab_extensions`.
+pub fn read_table(path: &std::path::Path, tab_extensions: &[&str]) -> Result<(String, bool), String> {
+    let size = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
+    if size > MAX_TABLE_FILE {
+        return Err(format!("a table is at most {} MB", MAX_TABLE_FILE / 1_000_000));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if is_spreadsheet(path) {
+        return Ok((spreadsheet_text(bytes, &path.display().to_string())?, true));
+    }
+    let text = crate::interchange::windows_1252(wugs_legacy::decode(&bytes).map_err(|e| e.to_string())?, &bytes);
+    let tabs = path.extension().and_then(|e| e.to_str()).is_some_and(|e| tab_extensions.iter().any(|x| e.eq_ignore_ascii_case(x)));
+    Ok((text, tabs))
+}
+
+/// The first sheet with a filled cell, as tab-separated text; the kind of
+/// spreadsheet is told from the bytes, `name` only names it in errors.
+pub fn spreadsheet_text(bytes: Vec<u8>, name: &str) -> Result<String, String> {
+    use calamine::{open_workbook_auto_from_rs, Data, Reader};
+    let mut book = open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).map_err(|e| format!("{name}: not a spreadsheet wugs can read ({e})"))?;
+    let cell = |d: &Data| -> String {
+        let s = match d {
+            Data::Empty => String::new(),
+            Data::Float(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", *f as i64),
+            // A date cell as a date (YYYY-MM-DD, with the time when it has one), not Excel's day count.
+            Data::DateTime(t) if t.is_datetime() => {
+                let (y, mo, d, h, mi, sec, _) = t.to_ymd_hms_milli();
+                if (h, mi, sec) == (0, 0, 0) {
+                    format!("{y:04}-{mo:02}-{d:02}")
+                } else {
+                    format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{sec:02}")
+                }
+            }
+            // OpenDocument writes dates as ISO text: the same shape as Excel's above.
+            Data::DateTimeIso(iso) => iso.replacen('T', " ", 1),
+            other => other.to_string(),
+        };
+        s.replace(['\t', '\r', '\n'], " ").trim().to_string()
+    };
+    for sheet in book.sheet_names().to_vec() {
+        let Ok(range) = book.worksheet_range(&sheet) else { continue };
+        let mut lines: Vec<String> = Vec::new();
+        for row in range.rows().take(MAX_SHEET_ROWS) {
+            let mut cells: Vec<String> = row.iter().map(cell).collect();
+            while cells.last().is_some_and(String::is_empty) {
+                cells.pop();
+            }
+            lines.push(cells.join("\t"));
+        }
+        if lines.iter().any(|l| !l.is_empty()) {
+            // Rows before the first filled one are not the header.
+            let first = lines.iter().position(|l| !l.is_empty()).unwrap_or(0);
+            return Ok(lines[first..].join("\n") + "\n");
+        }
+    }
+    Err(format!("{name}: no sheet has anything in it"))
+}
+
+/// A table's header (trimmed, as written) and its rows, each padded to
+/// the header's length, line breaks in a cell as spaces, empty rows left
+/// out. The separator is found as `parse` documents it.
+pub fn records(input: &str, tabs: bool) -> Result<(Vec<String>, Vec<Vec<String>>, u8), String> {
     let input = input.trim_start_matches('\u{feff}');
     let (delim, body) = delimiter(input, tabs);
     let mut reader = csv::ReaderBuilder::new()
@@ -152,18 +238,6 @@ pub fn parse(input: &str, tabs: bool) -> Result<Table, String> {
     let raw: Vec<String> = reader.headers().map_err(|e| format!("the header row cannot be read: {e}"))?.iter().map(|h| h.trim().to_string()).collect();
     if raw.iter().all(String::is_empty) {
         return Err("the file has no header row; the first row must name the columns".into());
-    }
-    // Repeated or empty names get their own field: `note`, `note-2`, `col3`.
-    let mut names: Vec<String> = Vec::new();
-    for (i, h) in raw.iter().enumerate() {
-        let base = if slug(h).is_empty() { format!("col{}", i + 1) } else { slug(h) };
-        let mut name = base.clone();
-        let mut n = 2;
-        while names.contains(&name) {
-            name = format!("{base}-{n}");
-            n += 1;
-        }
-        names.push(name);
     }
     let mut records: Vec<Vec<String>> = Vec::new();
     for (i, r) in reader.records().enumerate() {
@@ -180,6 +254,23 @@ pub fn parse(input: &str, tabs: bool) -> Result<Table, String> {
         if cells.iter().any(|c| !c.is_empty()) {
             records.push(cells);
         }
+    }
+    Ok((raw, records, delim))
+}
+
+pub fn parse(input: &str, tabs: bool) -> Result<Table, String> {
+    let (raw, records, delim) = records(input, tabs)?;
+    // Repeated or empty names get their own field: `note`, `note-2`, `col3`.
+    let mut names: Vec<String> = Vec::new();
+    for (i, h) in raw.iter().enumerate() {
+        let base = if slug(h).is_empty() { format!("col{}", i + 1) } else { slug(h) };
+        let mut name = base.clone();
+        let mut n = 2;
+        while names.contains(&name) {
+            name = format!("{base}-{n}");
+            n += 1;
+        }
+        names.push(name);
     }
     let column = |c: usize| records.iter().map(|r| r[c].as_str()).collect::<Vec<_>>();
     let named = |wanted: &str| raw.iter().position(|h| h.to_lowercase() == wanted);
@@ -198,18 +289,26 @@ pub fn parse(input: &str, tabs: bool) -> Result<Table, String> {
         })
         .ok_or_else(|| "no column holds text: every column is numbers or times".to_string())?;
     let group_at = GROUP_NAMES.iter().filter_map(|n| named(n)).find(|&g| g != text_at);
+    let is_time = |c: usize| column(c).iter().all(|v| v.trim().is_empty() || crate::subtitles::clock(v).is_some()) && column(c).iter().any(|v| !v.trim().is_empty());
+    let start_at = START_NAMES.iter().filter_map(|n| named(n)).find(|&c| c != text_at && is_time(c));
+    let end_at = END_NAMES.iter().filter_map(|n| named(n)).find(|&c| c != text_at && is_time(c));
+    let (start_at, end_at) = match (start_at, end_at) {
+        (Some(a), Some(b)) if Some(a) != group_at && Some(b) != group_at => (Some(a), Some(b)),
+        _ => (None, None),
+    };
     let translation_at = TRANSLATION_COLUMN
         .iter()
         .filter_map(|n| named(n))
         .chain((0..raw.len()).filter(|&c| specific_translation(&raw[c]).is_some()))
         .find(|&c| c != text_at && Some(c) != group_at && !numeric(&column(c)) && !flags(&column(c)));
     // Excel's trailing columns with no header and nothing in them are dropped.
-    let kept: Vec<usize> = (0..raw.len()).filter(|&c| c != text_at && Some(c) != group_at && Some(c) != translation_at && !(raw[c].is_empty() && records.iter().all(|r| r[c].is_empty()))).collect();
+    let kept: Vec<usize> = (0..raw.len()).filter(|&c| c != text_at && Some(c) != group_at && Some(c) != translation_at && Some(c) != start_at && Some(c) != end_at && !(raw[c].is_empty() && records.iter().all(|r| r[c].is_empty()))).collect();
     let mut documents: Vec<(Option<String>, Vec<Row>)> = Vec::new();
     let mut at: std::collections::HashMap<Option<String>, usize> = std::collections::HashMap::new();
     let mut ungrouped = 0;
     for r in records {
-        let row = Row { text: r[text_at].clone(), translation: translation_at.map(|c| r[c].clone()).unwrap_or_default(), extras: kept.iter().map(|&c| (format!("x.csv.{}", names[c]), r[c].clone())).collect() };
+        let span = start_at.zip(end_at).and_then(|(a, b)| Some((crate::subtitles::clock(&r[a])?, crate::subtitles::clock(&r[b])?))).filter(|(a, b)| b > a);
+        let row = Row { text: r[text_at].clone(), translation: translation_at.map(|c| r[c].clone()).unwrap_or_default(), extras: kept.iter().map(|&c| (format!("x.csv.{}", names[c]), r[c].clone())).collect(), span };
         let key = group_at.map(|g| r[g].clone()).filter(|v| !v.is_empty());
         if group_at.is_some() && key.is_none() {
             ungrouped += 1;
@@ -224,9 +323,114 @@ pub fn parse(input: &str, tabs: bool) -> Result<Table, String> {
     Ok(Table { text_column: raw[text_at].clone(), group_column: group_at.map(|g| raw[g].clone()), translation_column: translation_at.map(|c| raw[c].clone()), documents, kept: kept.iter().map(|&c| raw[c].clone()).collect(), delimiter: delim, ungrouped })
 }
 
+/// One text's sentences as a table a spreadsheet opens: a row per sentence
+/// with its transcription, translation, the words cut into morphemes and
+/// their glosses Leipzig-style (when any word is glossed), its times in
+/// seconds (when any is timed) and every column a table import kept
+/// (`x.csv.*`), under their stored names. UTF-8 with a BOM, so Excel reads
+/// the IPA. Read back by the table import: `sentence` is the text column,
+/// `translation` the translation, the rest kept again.
+pub fn export(p: &wugs_core::Project, segments: &[String]) -> Result<String, String> {
+    struct Row {
+        sentence: String,
+        translation: String,
+        morphemes: String,
+        glosses: String,
+        start: Option<f64>,
+        end: Option<f64>,
+        extras: Vec<(String, String)>,
+    }
+    let mut rows = Vec::new();
+    let mut extra_names: Vec<String> = Vec::new();
+    for seg in segments {
+        let mut words = Vec::new();
+        let mut glossed = false;
+        for tok in p.proj.members(seg)? {
+            if p.proj.is_tombstoned(&tok)? || p.proj.is_punct_token(&tok) {
+                continue;
+            }
+            let morphs = crate::concordance::morphs_of(p, &tok)?;
+            if morphs.is_empty() {
+                let form = p.proj.field_str(&tok, "form")?.unwrap_or_default();
+                words.push((form, "?".to_string()));
+            } else {
+                glossed = true;
+                let surfaces: Vec<(String, String)> = morphs.iter().map(|m| (crate::concordance::bare(&m.surface).to_string(), m.kind.clone())).collect();
+                let glosses: Vec<(String, String)> = morphs.iter().map(|m| (if m.gloss.is_empty() { "?".to_string() } else { m.gloss.clone() }, m.kind.clone())).collect();
+                words.push((crate::concordance::joined(&surfaces), crate::concordance::joined(&glosses)));
+            }
+        }
+        let mut extras = Vec::new();
+        for (field, value) in p.proj.fields_of(seg)? {
+            if let Some(name) = field.strip_prefix("x.csv.") {
+                let value = value.as_str().map(str::to_string).unwrap_or_default();
+                if !extra_names.iter().any(|n| n == name) {
+                    extra_names.push(name.to_string());
+                }
+                extras.push((name.to_string(), value));
+            }
+        }
+        rows.push(Row {
+            sentence: p.proj.field_str(seg, "content")?.unwrap_or_default(),
+            translation: crate::interchange::translations_of(p, seg)?.into_iter().next().map(|t| t.1).unwrap_or_default(),
+            morphemes: if glossed { words.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join(" ") } else { String::new() },
+            glosses: if glossed { words.iter().map(|w| w.1.as_str()).collect::<Vec<_>>().join(" ") } else { String::new() },
+            start: p.proj.field_num(seg, "start")?,
+            end: p.proj.field_num(seg, "end")?,
+            extras,
+        });
+    }
+    let glossed = rows.iter().any(|r| !r.morphemes.is_empty());
+    let timed = rows.iter().any(|r| r.start.is_some());
+    let mut head = vec!["sentence".to_string(), "translation".to_string()];
+    if glossed {
+        head.extend(["morphemes".to_string(), "glosses".to_string()]);
+    }
+    if timed {
+        head.extend(["start".to_string(), "end".to_string()]);
+    }
+    let taken: Vec<String> = head.clone();
+    let extra_names: Vec<String> = extra_names.into_iter().filter(|n| !taken.contains(n)).collect();
+    head.extend(extra_names.iter().cloned());
+    let secs = |ms: Option<f64>| ms.map(|v| format!("{:.3}", v / 1000.0)).unwrap_or_default();
+    let mut w = csv::WriterBuilder::new().from_writer(Vec::new());
+    w.write_record(&head).map_err(|e| e.to_string())?;
+    for r in &rows {
+        let mut rec = vec![r.sentence.clone(), r.translation.clone()];
+        if glossed {
+            rec.extend([r.morphemes.clone(), r.glosses.clone()]);
+        }
+        if timed {
+            rec.extend([secs(r.start), secs(r.end)]);
+        }
+        rec.extend(extra_names.iter().map(|n| r.extras.iter().find(|e| &e.0 == n).map(|e| e.1.clone()).unwrap_or_default()));
+        w.write_record(&rec).map_err(|e| e.to_string())?;
+    }
+    let bytes = w.into_inner().map_err(|e| e.to_string())?;
+    Ok(format!("\u{feff}{}", String::from_utf8(bytes).map_err(|e| e.to_string())?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spreadsheets_read_as_tab_separated_tables() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables");
+        for name in ["lexicon.xlsx", "lexicon.ods"] {
+            let (text, tabs) = read_table(&dir.join(name), &[]).unwrap();
+            assert!(tabs, "{name}");
+            let (header, rows, _) = records(&text, tabs).unwrap();
+            assert_eq!(header, ["Headword", "Gloss", "Category", "Number", "Recorded"], "{name}: the empty sheet and row skipped");
+            assert_eq!(rows[0], ["kuri", "dog", "noun", "12", "2026-03-12"], "{name}: a whole number without .0, a date as a date");
+            assert_eq!(rows[1], ["mopa", "sleep deeply", "verb", "3.5", "2026-03-13 14:05:00"], "{name}: a tab inside a cell, a date with its time");
+            assert_eq!(rows[2][1], "house home", "{name}: a line break inside a cell");
+            assert_eq!(rows.len(), 3, "{name}");
+        }
+        assert!(is_spreadsheet(std::path::Path::new("a/B.XLSX")));
+        assert!(!is_spreadsheet(std::path::Path::new("b.csv")));
+        assert!(read_table(&dir.join("README.md"), &["md"]).unwrap().1, "a text file by its extension");
+    }
 
     #[test]
     fn finds_the_text_and_keeps_the_rest() {
@@ -236,7 +440,7 @@ mod tests {
         assert_eq!(t.kept, ["speaker", "date"]);
         assert_eq!(t.documents.len(), 2);
         assert_eq!(t.documents[0].0.as_deref(), Some("A"));
-        assert_eq!(t.documents[0].1[0], Row { text: "Kesi mopa, toru.".into(), translation: String::new(), extras: vec![("x.csv.speaker".into(), "Maria".into()), ("x.csv.date".into(), "2024".into())] });
+        assert_eq!(t.documents[0].1[0], Row { text: "Kesi mopa, toru.".into(), translation: String::new(), extras: vec![("x.csv.speaker".into(), "Maria".into()), ("x.csv.date".into(), "2024".into())], span: None });
         assert_eq!(t.documents[1].1[0].text, "Two lines");
     }
 

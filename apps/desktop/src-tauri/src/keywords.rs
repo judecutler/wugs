@@ -28,7 +28,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::concordance::{Read, each_segment, Kind};
+use crate::concordance::{Read, Scope, each_segment, Kind};
 use crate::session::{project, Session};
 
 #[derive(Debug, Serialize)]
@@ -59,7 +59,16 @@ pub struct Keywords {
     pub omitted: usize,
     /// The log-likelihood a row needs for p < 0.05 after Bonferroni over `types`.
     pub critical: f64,
+    /// Lockwords (Baker 2011): words both sides use about equally often
+    /// (log ratio within ±`LOCK_RATIO`, not significant even before
+    /// correction), each side at least the minimum, the most used first.
+    pub lockwords: Vec<KeywordRow>,
 }
+
+/// How far apart (log2 of the ratio of rates) a lockword's two rates may be: about 1.4 times.
+pub const LOCK_RATIO: f64 = 0.5;
+/// Lockwords listed at most.
+pub const LOCK_LIMIT: usize = 200;
 
 pub const LIMIT: usize = 2000;
 
@@ -70,21 +79,40 @@ struct Tally {
     spellings: Vec<(String, usize)>,
 }
 
-pub fn keywords(session: &mut Session, kind: Kind, text: &str, min_count: usize) -> Result<Keywords, String> {
-    if !matches!(kind, Kind::Word | Kind::Translation) {
-        return Err("keywords are counted between words or translation words".into());
+/// The longest word sequence keywords compare (key clusters, as AntConc's Keyword List with n-grams).
+pub const MAX_SIZE: usize = 5;
+
+pub fn keywords(session: &mut Session, kind: Kind, target: &Scope, min_count: usize) -> Result<Keywords, String> {
+    keywords_of(session, kind, target, min_count, 1)
+}
+
+pub fn keywords_of(session: &mut Session, kind: Kind, target: &Scope, min_count: usize, size: usize) -> Result<Keywords, String> {
+    keywords_against(session, kind, target, &Scope::all(), min_count, size)
+}
+
+/// Keywords over sequences of `size` words in a row inside a segment (1 = single words):
+/// each side's size is then its number of sequences. The reference is
+/// `against` less the target (the whole project: every other text), so two
+/// groups of texts or two speakers' tracks can be compared directly.
+pub fn keywords_against(session: &mut Session, kind: Kind, target: &Scope, against: &Scope, min_count: usize, size: usize) -> Result<Keywords, String> {
+    let size = size.clamp(1, MAX_SIZE);
+    if matches!(kind, Kind::Morph | Kind::Gloss) && size > 1 {
+        return Err("morphs and glosses are compared one at a time, not in a row".into());
+    }
+    if target.is_all() {
+        return Err("keywords compare a text, or the texts a detail picks, with the rest".into());
     }
     let p = project(session)?;
+    let here = target.member(p)?;
+    let there = against.member(p)?;
     let mut tallies: HashMap<String, Tally> = HashMap::new();
     let (mut c, mut d) = (0usize, 0usize);
-    each_segment(p, Read::of(kind), None, |seg| {
-        let here = seg.text == text;
-        for w in &seg.words {
-            let spelling = p.proj.nfc(w);
-            let key = wugs_model::fold_key(&spelling);
-            if key.is_empty() {
-                continue;
-            }
+    each_segment(p, Read::of(kind), &Scope::all(), |seg| {
+        let here = here.has(&seg.text, &seg.tier);
+        if !here && !there.has(&seg.text, &seg.tier) {
+            return Ok(());
+        }
+        let mut tally = |key: String, spelling: String| {
             let t = tallies.entry(key).or_default();
             if here {
                 c += 1;
@@ -97,14 +125,69 @@ pub fn keywords(session: &mut Session, kind: Kind, text: &str, min_count: usize)
                 Some((_, n)) => *n += 1,
                 None => t.spellings.push((spelling, 1)),
             }
+        };
+        if matches!(kind, Kind::Morph | Kind::Gloss) {
+            // Once per word, as Frequencies and the Concordance count them, so
+            // each side's size is its morphs (or glosses) counted that way.
+            for token in &seg.tokens {
+                let mut seen = std::collections::HashSet::new();
+                for m in crate::concordance::morphs_of(p, token)? {
+                    let raw = if kind == Kind::Morph { m.surface } else { m.gloss };
+                    let spelling = p.proj.nfc(crate::concordance::bare(&raw));
+                    let key = wugs_model::lexicon_key(&spelling);
+                    if !key.is_empty() && seen.insert(key.clone()) {
+                        tally(key, spelling);
+                    }
+                }
+            }
+            return Ok(());
+        }
+        // Each word's key and spelling; None for a word with no lemma or tag,
+        // which no sequence crosses and neither side counts.
+        let words: Vec<Option<(String, String)>> = match kind {
+            Kind::Lemma | Kind::Tag => crate::cqp::tokens_of(p, &seg.id)?
+                .into_iter()
+                .filter(|t| t.upos != "PUNCT")
+                .map(|t| {
+                    // Written exactly, as a CQP query and the Frequencies list read them.
+                    let value = p.proj.nfc(if kind == Kind::Lemma { &t.lemma } else { &t.upos });
+                    (!value.is_empty()).then(|| (value.clone(), value))
+                })
+                .collect(),
+            _ => seg
+                .words
+                .iter()
+                .map(|w| {
+                    let spelling = p.proj.nfc(w);
+                    (wugs_model::fold_key(&spelling), spelling)
+                })
+                .filter(|(k, _)| !k.is_empty())
+                .map(Some)
+                .collect(),
+        };
+        for run in words.windows(size) {
+            let Some(run) = run.iter().map(Option::as_ref).collect::<Option<Vec<_>>>() else { continue };
+            // Keys joined by U+001F, so a word holding a space never merges two sequences.
+            let key = run.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join("\u{1f}");
+            let spelling = run.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join(" ");
+            tally(key, spelling);
         }
         Ok(())
     })?;
     let types = tallies.len();
     let min = min_count.max(1);
     let (mut more, mut less): (Vec<KeywordRow>, Vec<KeywordRow>) = (Vec::new(), Vec::new());
+    let mut lockwords: Vec<KeywordRow> = Vec::new();
     for (key, t) in tallies {
         let leans_here = (t.focus as f64) * (d as f64) >= (t.reference as f64) * (c as f64);
+        if t.focus >= min && t.reference >= min {
+            let (ll, lr, pd) = scores(t.focus, t.reference, c, d);
+            if lr.abs() <= LOCK_RATIO && ll.abs() < 3.84 {
+                let sm = (t.focus as f64 * 1e6 / c.max(1) as f64 + 1.0) / (t.reference as f64 * 1e6 / d.max(1) as f64 + 1.0);
+                let item = t.spellings.iter().fold(None::<&(String, usize)>, |best, s| if best.is_none_or(|b| s.1 > b.1) { Some(s) } else { best }).map(|s| s.0.clone()).unwrap_or_else(|| key.clone());
+                lockwords.push(KeywordRow { item, focus: t.focus, reference: t.reference, log_likelihood: ll, log_ratio: lr, percent_diff: pd, simple_maths: sm });
+            }
+        }
         if (leans_here && t.focus < min) || (!leans_here && t.reference < min) {
             continue;
         }
@@ -130,7 +213,10 @@ pub fn keywords(session: &mut Session, kind: Kind, text: &str, min_count: usize)
     let mut rows = more;
     rows.extend(less);
     let critical = chi2_critical(0.05 / types.max(1) as f64);
-    Ok(Keywords { rows, focus_tokens: c, reference_tokens: d, types, omitted, critical })
+    let rate = |r: &KeywordRow| r.focus as f64 / c.max(1) as f64 + r.reference as f64 / d.max(1) as f64;
+    lockwords.sort_by(|a, b| rate(b).total_cmp(&rate(a)).then(a.item.cmp(&b.item)));
+    lockwords.truncate(LOCK_LIMIT);
+    Ok(Keywords { rows, focus_tokens: c, reference_tokens: d, types, omitted, critical, lockwords })
 }
 
 /// Signed log-likelihood, log ratio and %DIFF for `a` occurrences in `c`
@@ -211,7 +297,13 @@ mod tests {
         for (i, line) in ["the fox drank", "the fox ran", "Fox slept"].iter().enumerate() {
             crate::session::add_segment(&mut session, &fox, None, Some(i as f64 * 1000.0), Some(i as f64 * 1000.0 + 900.0), line).unwrap();
         }
-        let k = keywords(&mut session, Kind::Word, &fox, 1).unwrap();
+        let k = keywords(&mut session, Kind::Word, &Scope::text(&fox), 1).unwrap();
+        // The same texts picked by a detail give the same list.
+        crate::metadata::set_text_metadata(&mut session, &fox, "genre", "fable").unwrap();
+        let by = Scope::of(None, Some(crate::concordance::Where::detail("Genre", "fable")));
+        let k2 = keywords(&mut session, Kind::Word, &by, 1).unwrap();
+        assert_eq!((k2.focus_tokens, k2.reference_tokens), (k.focus_tokens, k.reference_tokens));
+        assert!(keywords(&mut session, Kind::Word, &Scope::all(), 1).is_err(), "keywords need something to compare");
         assert_eq!(k.focus_tokens, 8);
         assert!(k.reference_tokens > 0);
         assert_eq!(k.rows[0].item.to_lowercase(), "fox", "most key first");
@@ -219,10 +311,60 @@ mod tests {
         assert!(k.rows.last().unwrap().log_likelihood < 0.0, "the sample's words are negative keywords of «Fox»");
         // The minimum applies to the side a word leans to: a word used less
         // here survives on its count in the rest.
-        let two = keywords(&mut session, Kind::Word, &fox, 2).unwrap();
+        let two = keywords(&mut session, Kind::Word, &Scope::text(&fox), 2).unwrap();
         assert!(two.rows.iter().all(|r| if r.log_likelihood >= 0.0 { r.focus >= 2 } else { r.reference >= 2 }));
         assert!(two.critical > 3.84);
-        assert!(keywords(&mut session, Kind::Gloss, &sample, 1).is_err());
+        // Two words in a row: «the fox» twice here, never in the rest; each side's size is its sequences.
+        let pairs = keywords_of(&mut session, Kind::Word, &Scope::text(&fox), 1, 2).unwrap();
+        assert_eq!(pairs.focus_tokens, 5);
+        assert_eq!((pairs.rows[0].item.as_str(), pairs.rows[0].focus, pairs.rows[0].reference), ("the fox", 2, 0));
+        // Glosses: each word's glosses once, the grammatical ones compared like words.
+        let glosses = keywords(&mut session, Kind::Gloss, &Scope::text(&sample), 1).unwrap();
+        assert!(glosses.focus_tokens > 0 && !glosses.rows.is_empty() && glosses.rows.iter().all(|r| !r.item.is_empty() && r.log_likelihood.is_finite()), "{glosses:?}");
+        assert!(keywords_of(&mut session, Kind::Morph, &Scope::text(&sample), 1, 2).is_err());
+        // Against one other text only: the sample is left out of the reference.
+        let hen = crate::session::create_text(&mut session, "Hen").unwrap();
+        crate::session::add_segment(&mut session, &hen, None, Some(0.0), Some(900.0), "the hen ran").unwrap();
+        let ab = keywords_against(&mut session, Kind::Word, &Scope::text(&fox), &Scope::text(&hen), 1, 1).unwrap();
+        assert_eq!((ab.focus_tokens, ab.reference_tokens), (8, 3));
+        let ran = ab.rows.iter().find(|r| r.item == "ran").unwrap();
+        assert_eq!((ran.focus, ran.reference), (1, 1));
+        assert!(ab.rows.iter().all(|r| r.focus + r.reference > 0 && !["wʌn", "faɪv"].contains(&r.item.as_str())), "nothing from the sample");
+        // Lockwords: «the» is used about as often in both (2 of 8, 1 of 3); «ran» three times as often there.
+        assert_eq!(ab.lockwords.iter().map(|r| r.item.as_str()).collect::<Vec<_>>(), vec!["the"]);
+        assert!(ab.lockwords.iter().all(|r| r.log_ratio.abs() <= LOCK_RATIO));
+        // A reference that is the target itself leaves nothing to compare with.
+        assert_eq!(keywords_against(&mut session, Kind::Word, &Scope::text(&fox), &Scope::text(&fox), 1, 1).unwrap().reference_tokens, 0);
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compares_lemmas_and_tags() {
+        let dir = std::env::temp_dir().join(format!("wugs-kw-tags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut session: Session = None;
+        crate::session::create_project(&mut session, dir.to_str().unwrap(), "prs_Ana").unwrap();
+        let p = crate::session::project(&mut session).unwrap();
+        let tier = crate::session::utterance_tier(p).unwrap();
+        let row = |i: usize, form: &str, lemma: &str, upos: &str| format!("{i}\t{form}\t{lemma}\t{upos}\t_\t_\t_\t_\t_\t_\n");
+        let narrative = [row(1, "She", "she", "PRON"), row(2, "ran", "run", "VERB"), row(3, "home", "home", "NOUN"), row(4, ".", ".", "PUNCT"), "\n".into(), row(1, "She", "she", "PRON"), row(2, "runs", "run", "VERB"), row(3, "fast", "_", "ADV"), "\n".into()].concat();
+        let list = [row(1, "big", "big", "ADJ"), row(2, "dogs", "dog", "NOUN"), "\n".into(), row(1, "red", "red", "ADJ"), row(2, "hens", "hen", "NOUN"), "\n".into()].concat();
+        let story = wugs_conllu::import_conllu(p, &narrative, "story", &tier).unwrap().texts[0].clone();
+        wugs_conllu::import_conllu(p, &list, "list", &tier).unwrap();
+        let tags = keywords(&mut session, Kind::Tag, &Scope::text(&story), 1).unwrap();
+        assert_eq!((tags.focus_tokens, tags.reference_tokens), (6, 4), "punctuation is not a word");
+        let verb = tags.rows.iter().find(|r| r.item == "VERB").unwrap();
+        assert_eq!((verb.focus, verb.reference), (2, 0));
+        assert!(tags.rows.iter().find(|r| r.item == "ADJ").unwrap().log_likelihood < 0.0);
+        let lemmas = keywords(&mut session, Kind::Lemma, &Scope::text(&story), 1).unwrap();
+        assert_eq!(lemmas.focus_tokens, 5, "a word with no lemma is left out of both counts");
+        let run = lemmas.rows.iter().find(|r| r.item == "run").unwrap();
+        assert_eq!((run.focus, run.reference), (2, 0), "ran and runs under one lemma");
+        // Tag sequences: no sequence crosses punctuation or a word without a label.
+        let pairs = keywords_of(&mut session, Kind::Tag, &Scope::text(&story), 1, 2).unwrap();
+        assert_eq!(pairs.focus_tokens, 4);
+        assert_eq!(pairs.rows.iter().find(|r| r.item == "PRON VERB").unwrap().focus, 2);
         drop(session);
         let _ = std::fs::remove_dir_all(&dir);
     }

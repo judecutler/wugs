@@ -57,6 +57,21 @@ export function exportable(s: Summary, includeFlagged: boolean): number {
   return s.ready + (includeFlagged ? s.recordedNo + s.restricted : 0);
 }
 
+export type Dataset = { ready: number; recordedNo: number; restricted: number; untimed: number; noRecording: number; unchecked: number };
+
+/** One line on what a speech dataset export would hold, in words. */
+export function datasetLine(d: Dataset): string {
+  const all = d.ready + d.recordedNo + d.restricted;
+  const out = d.recordedNo + d.restricted;
+  const head = all === 0 ? "No transcribed segments with times and a recording yet." : out === 0 ? `${count(all, "transcribed segment")} ready to export.` : `${count(all, "transcribed segment")}: ${d.ready} ready, ${out} left out unless you include them.`;
+  const extra = [
+    d.untimed > 0 ? `${count(d.untimed, "transcribed segment")} without times` : null,
+    d.noRecording > 0 ? `${count(d.noRecording, "segment")} in texts with no recording picked` : null,
+    d.unchecked > 0 ? `${count(d.unchecked, "machine suggestion")} not checked yet` : null,
+  ].filter((x) => x !== null);
+  return extra.length === 0 ? head : `${head} Not exported: ${extra.join("; ")}.`;
+}
+
 /** One line on what can be exported now and what is left out, in words. */
 export function correctionsLine(s: Summary): string {
   const checked = s.ready + s.recordedNo + s.restricted;
@@ -81,4 +96,18 @@ export function flaggedLine(s: Summary): string | null {
     s.restricted > 0 ? `${s.restricted} ${s.restricted === 1 ? "is" : "are"} marked restricted` : null,
   ].filter((x) => x !== null);
   return parts.length === 0 ? null : `In this project's records, ${parts.join(" and ")}. They are left out unless you include them; the datasheet notes what the records say.`;
+}
+
+/** What bringing a forced aligner's results back did (`alignments.rs`). */
+export type Aligned = { files: number; clips: number; words: number; phones: number; unmatched: string[]; text: string | null };
+
+/** The toast after alignments came back. */
+export function alignedLines(r: Aligned): string[] {
+  const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`;
+  const lines =
+    r.words + r.phones === 0
+      ? [`Read ${n(r.files, "TextGrid", "TextGrids")}; nothing new to bring in (already here, or no words and phones tiers).`]
+      : [`Brought in ${n(r.words, "aligned word", "aligned words")} and ${n(r.phones, "aligned sound", "aligned sounds")} from ${n(r.clips, "clip", "clips")}, on the tracks «words (aligned)» and «phones (aligned)». Durations, Measure and the vowel chart can now work sound by sound.`];
+  if (r.unmatched.length > 0) lines.push(`${n(r.unmatched.length, "file names", "files name")} no segment of this project (${r.unmatched.slice(0, 3).join(", ")}${r.unmatched.length > 3 ? ", …" : ""}); they were left out.`);
+  return lines;
 }

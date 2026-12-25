@@ -140,6 +140,31 @@ impl Project {
         Ok((gone, kept, res))
     }
 
+    /// Give each segment the span given, or take its times away (`None`),
+    /// in one resolving `time-segments` txn: rough alignment of a typed
+    /// transcription to its recording, and that alignment's undo. A span
+    /// must run forward from 0. Nothing is written for an empty list.
+    pub fn time_segments(&mut self, text: &str, rows: &[(String, Option<(f64, f64)>)]) -> Result<Option<CommitResult>, String> {
+        for (seg, span) in rows {
+            self.require_in_text(seg, "segment", text)?;
+            if let Some((s, e)) = span {
+                if !(s.is_finite() && e.is_finite() && *s >= 0.0 && e > s) {
+                    return Err(format!("{s}–{e} ms is not a time span"));
+                }
+            }
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let mut t = self.intent("time-segments").resolving();
+        for (seg, span) in rows {
+            let (s, e) = span.map_or((Value::Null, Value::Null), |(s, e)| (Value::Num(s), Value::Num(e)));
+            t.set("segment", seg, text, "start", s)?;
+            t.set("segment", seg, text, "end", e)?;
+        }
+        t.commit().map(Some)
+    }
+
     /// Live timed segments of `text` on `tier`, as (id, start, end) in time
     /// order (ties by id, so every device sees one order).
     fn tier_spans(&self, text: &str, tier: &str) -> Result<Vec<(String, f64, f64)>, String> {
@@ -164,14 +189,23 @@ impl Project {
     /// movable, deletable. Returns the new ids (empty when every span was
     /// skipped; nothing is written then).
     pub fn add_segments(&mut self, text: &str, tier: &str, first_index: usize, spans: &[(f64, f64)]) -> Result<(Vec<String>, CommitResult), String> {
+        let rows: Vec<(f64, f64, String)> = spans.iter().map(|&(s, e)| (s, e, String::new())).collect();
+        self.add_labelled_segments(text, tier, first_index, &rows, MACHINE_SEGMENT_INTENT)
+    }
+
+    /// [`Project::add_segments`] with each span's text: one plain txn under
+    /// `intent`, spans overlapping a live segment on the tier (or an earlier
+    /// one of this call) skipped, so bringing the same rows in twice adds
+    /// nothing. A forced aligner's words and phones come in this way.
+    pub fn add_labelled_segments(&mut self, text: &str, tier: &str, first_index: usize, rows: &[(f64, f64, String)], intent: &str) -> Result<(Vec<String>, CommitResult), String> {
         self.require(text, "text")?;
         self.require(tier, "tier")?;
         let mut taken: Vec<(f64, f64)> = self.tier_spans(text, tier)?.into_iter().map(|(_, s, e)| (s, e)).collect();
-        let mut wanted: Vec<(f64, f64)> = spans.iter().copied().filter(|&(s, e)| s.is_finite() && e.is_finite() && s >= 0.0 && e > s).collect();
+        let mut wanted: Vec<(f64, f64, String)> = rows.iter().filter(|(s, e, _)| s.is_finite() && e.is_finite() && *s >= 0.0 && e > s).map(|(s, e, l)| (*s, *e, self.proj.nfc(l.trim()))).collect();
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut t = self.intent(MACHINE_SEGMENT_INTENT);
+        let mut t = self.intent(intent);
         let mut ids = Vec::new();
-        for (s, e) in wanted {
+        for (s, e, content) in wanted {
             if taken.iter().any(|&(ts, te)| s < te && ts < e) {
                 continue;
             }
@@ -184,7 +218,7 @@ impl Project {
                     ("text", Value::str(text)),
                     ("tier", Value::str(tier)),
                     ("pos", Value::str(&pos_seq(first_index + ids.len()))),
-                    ("content", Value::str("")),
+                    ("content", Value::str(&content)),
                     ("start", Value::Num(s)),
                     ("end", Value::Num(e)),
                 ],
@@ -383,6 +417,23 @@ mod tests {
     fn row(p: &Project, seg: &str) -> (f64, f64, String, bool) {
         let (s, e) = span(p, seg).unwrap().unwrap();
         (s, e, p.proj.field_str(seg, "content").unwrap().unwrap_or_default(), p.proj.is_tombstoned(seg).unwrap())
+    }
+
+    #[test]
+    fn segments_are_timed_and_untimed_in_one_txn() {
+        let (root, mut p, txt, tier) = project();
+        let (a, _) = p.add_segment(&txt, &tier, 0, None, None, "one").unwrap();
+        let (b, _) = p.add_segment(&txt, &tier, 1, None, None, "two").unwrap();
+        assert!(p.time_segments(&txt, &[(a.clone(), Some((5.0, 1.0)))]).is_err(), "a backward span is refused");
+        p.time_segments(&txt, &[(a.clone(), Some((100.0, 900.0))), (b.clone(), Some((1200.0, 2000.0)))]).unwrap();
+        assert_eq!((row(&p, &a).0, row(&p, &b).1), (100.0, 2000.0));
+        p.time_segments(&txt, &[(a.clone(), None), (b.clone(), None)]).unwrap();
+        assert_eq!((span(&p, &a).unwrap(), span(&p, &b).unwrap()), (None, None), "times taken away");
+        assert!(p.time_segments(&txt, &[]).unwrap().is_none());
+        drop(p);
+        let p = Project::open(&root, "prs_Alice").unwrap();
+        assert_eq!(span(&p, &a).unwrap(), None, "and after replay");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

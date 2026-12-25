@@ -265,3 +265,96 @@ fn invalid_eaf_is_rejected_without_writes() {
     assert_eq!(entity_counts(&p), before, "rejected input leaves the project untouched");
     fs::remove_dir_all(root).ok();
 }
+
+#[test]
+fn glossing_goes_out_as_interlinear_tiers_and_is_not_read_back_as_segments() {
+    use std::collections::BTreeMap;
+    use wugs_core::MorphSpec;
+    let (root, mut p) = temp_project();
+    let r = import_eaf(&mut p, SAMPLE, "sample").unwrap();
+    let text = r.text.clone();
+    let seg = p
+        .proj
+        .children_by_ref("text", &text, "segment")
+        .unwrap()
+        .into_iter()
+        .find(|s| p.proj.field_str(s, "content").unwrap().is_some_and(|c| c.split_whitespace().count() >= 2 && c.split_whitespace().next().unwrap().chars().count() > 2))
+        .expect("a segment of two words or more");
+    let content = p.proj.field_str(&seg, "content").unwrap().unwrap();
+    let forms: Vec<&str> = content.split_whitespace().collect();
+    let (tokens, _) = p.tokenize(&text, &seg, &forms).unwrap();
+    let first: String = forms[0].chars().take(2).collect();
+    let rest: String = forms[0].chars().skip(2).collect();
+    let spec = |surface: &str, kind: &str, gloss: &str| MorphSpec { surface: surface.into(), morph_type: kind.into(), gloss: Some(gloss.into()), glosses_by_lang: BTreeMap::new(), sense: None };
+    p.apply_analysis(&text, &tokens[0], &[spec(&first, "root", "stem"), spec(&rest, "suffix", "PL")]).unwrap();
+
+    let eaf = export_eaf(&p, &text).unwrap();
+    let doc = xml::parse(&eaf).unwrap();
+    let tiers: Vec<&XmlNode> = doc.children_named("TIER").collect();
+    let named = |suffix: &str| tiers.iter().find(|t| t.attr("TIER_ID").is_some_and(|id| id.ends_with(suffix))).copied().unwrap_or_else(|| panic!("no tier ending {suffix}: {eaf}"));
+    let values = |t: &XmlNode| -> Vec<String> { t.children_named("ANNOTATION").map(|a| a.children[0].child("ANNOTATION_VALUE").map(|v| v.text.clone()).unwrap_or_default()).collect() };
+    let words = named(" words");
+    assert_eq!(words.attr("LINGUISTIC_TYPE_REF"), Some("wugs-words"));
+    assert_eq!(values(words), forms.iter().map(|f| f.to_string()).collect::<Vec<_>>());
+    assert_eq!(values(named(" morphs")), vec![first.clone(), format!("-{rest}")]);
+    assert_eq!(values(named(" glosses")), vec!["stem".to_string(), "PL".to_string()]);
+    assert!(eaf.contains(r#"LINGUISTIC_TYPE_ID="wugs-glosses""#) && eaf.contains(r#"CONSTRAINTS="Symbolic_Association""#), "{eaf}");
+
+    // Read back, the analysis tiers make nothing: they are the glossing already here.
+    let (root2, mut fresh) = temp_project();
+    let again = import_eaf(&mut fresh, &eaf, "sample").unwrap();
+    assert_eq!(again.analysis_tiers_skipped, 3);
+    let plain = import_eaf(&mut temp_project().1, SAMPLE, "sample").unwrap();
+    assert_eq!(again.tiers_created, plain.tiers_created, "no tier made from the analysis tiers");
+    assert_eq!(again.segments_created, plain.segments_created);
+    let into_own = import_eaf(&mut p, &eaf, "sample").unwrap();
+    assert_eq!((into_own.tiers_created, into_own.segments_created), (0, 0));
+    fs::remove_dir_all(root).ok();
+    fs::remove_dir_all(root2).ok();
+}
+
+#[test]
+fn a_recording_is_named_for_elan_and_the_file_reimports_onto_itself() {
+    let (root, mut p) = temp_project();
+    let first = import_eaf(&mut p, SAMPLE, "T").unwrap();
+    let media = wugs_elan::Media { url: "file:///tmp/story.wav", relative: "./story.wav", mime: "audio/x-wav" };
+    let exported = wugs_elan::export_eaf_with_media(&p, &first.text, Some(media)).unwrap();
+    let doc = xml::parse(&exported).unwrap();
+    let header = doc.child("HEADER").unwrap();
+    // The schema wants media descriptors before the properties.
+    assert_eq!(header.children.first().map(|c| c.name.as_str()), Some("MEDIA_DESCRIPTOR"));
+    let m = header.child("MEDIA_DESCRIPTOR").unwrap();
+    assert_eq!((m.attr("MEDIA_URL"), m.attr("RELATIVE_MEDIA_URL"), m.attr("MIME_TYPE")), (Some("file:///tmp/story.wav"), Some("./story.wav"), Some("audio/x-wav")));
+    assert_eq!(canon(&exported), canon(&export_eaf(&p, &first.text).unwrap()));
+    let before = entity_counts(&p);
+    let again = import_eaf(&mut p, &exported, "T").unwrap();
+    assert_eq!((again.text, again.segments_created), (first.text, 0));
+    assert_eq!(entity_counts(&p), before);
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn a_tiers_language_goes_in_and_out() {
+    // ELAN 4+ writes the language of a tier as LANG_REF, declared once in the header.
+    let eaf = SAMPLE.replacen("<TIER ", "<TIER LANG_REF=\"tpi\" ", 1).replacen(
+        "<CONSTRAINT",
+        "<LANGUAGE LANG_DEF=\"http://cdb.iso.org/lg/CDB-00131624-001\" LANG_ID=\"tpi\" LANG_LABEL=\"Tok Pisin (tpi)\"/>\n    <CONSTRAINT",
+        1,
+    );
+    assert!(eaf.contains("LANG_REF=\"tpi\"") && eaf.contains("<LANGUAGE"), "the fixture took the language");
+    let (root, mut p) = temp_project();
+    let report = import_eaf(&mut p, &eaf, "T").unwrap();
+    let tier = p.proj.entities_of_kind("tier").unwrap().into_iter().find(|t| p.proj.field_text(t, "language").unwrap().is_some()).expect("a tier with its language");
+    assert_eq!(p.proj.field_text(&tier, "language").unwrap().as_deref(), Some("tpi"));
+    let out = export_eaf(&p, &report.text).unwrap();
+    let doc = xml::parse(&out).unwrap();
+    assert_eq!(doc.children_named("TIER").filter(|t| t.attr("LANG_REF") == Some("tpi")).count(), 1);
+    let lang = doc.children_named("LANGUAGE").next().expect("declared once");
+    assert_eq!((lang.attr("LANG_LABEL"), lang.attr("LANG_DEF")), (Some("Tok Pisin (tpi)"), Some("http://cdb.iso.org/lg/CDB-00131624-001")));
+    // LANGUAGE comes after the types and before the constraints, as the schema orders them.
+    let names: Vec<&str> = doc.children.iter().map(|c| c.name.as_str()).collect();
+    let at = |n: &str| names.iter().position(|x| *x == n).unwrap();
+    assert!(names.iter().rposition(|x| *x == "LINGUISTIC_TYPE").unwrap() < at("LANGUAGE") && at("LANGUAGE") < at("CONSTRAINT"));
+    assert_eq!(canon(&out), canon(&eaf), "and the rest is as before");
+    fs::remove_dir_all(root).ok();
+}

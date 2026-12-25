@@ -83,7 +83,7 @@ export async function attempt(action: () => Promise<void>) {
 export async function enterProject(info: ProjectInfo, remember = true) {
   showToast(null);
   selectSegment(null);
-  // The sample is not "the last project": the next start shows the welcome card.
+  // The tutorial is not "the last project": the next start shows the welcome card.
   if (remember) rememberProject(localStorage, info.path);
   // The backend already has the project open, so a failed first read must
   // not leave the closed screen claiming the open failed; the list comes
@@ -243,6 +243,37 @@ export const lexiconRevision = (): number => lexiconRev;
 export function touchLexicon() {
   lexiconRev += 1;
   for (const f of listeners) f();
+}
+
+let wantedEntry: string | null = null;
+
+/** Ask the Lexicon panel to open an entry (from another panel); it takes it
+ * at its next draw, so this works whether or not the panel is on screen yet. */
+export function openEntry(id: string) {
+  wantedEntry = id;
+  touchLexicon();
+}
+
+let wantedList: string | null = null;
+
+/** Ask the Lexicon panel to show one of its lists (Needs a gloss…) at its next draw. */
+export function openLexiconList(list: string) {
+  wantedList = list;
+  touchLexicon();
+}
+
+/** The list another panel asked the Lexicon to show, once. */
+export function takeWantedList(): string | null {
+  const w = wantedList;
+  wantedList = null;
+  return w;
+}
+
+/** The entry another panel asked to open, once. */
+export function takeWantedEntry(): string | null {
+  const w = wantedEntry;
+  wantedEntry = null;
+  return w;
 }
 
 /** Bumped whenever other devices' ops may have arrived, for panels that

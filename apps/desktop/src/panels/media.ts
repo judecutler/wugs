@@ -1,8 +1,11 @@
 import { token } from "../theme/tokens";
 import { THEME_EVENT } from "../theme/theme";
-import { captureRecoveredDiscard, captureRecoveredImport, captureRecoveredList, errorText, listSources, mediaOverview, type Recovered, type SourceRow } from "../api";
-import { CARD_TYPE, cardDrag, cards, duration, normalized, wavePath, type Card } from "../media/logic";
+import { captureRecoveredDiscard, captureRecoveredImport, captureRecoveredList, errorText, listSources, mediaOverview, recordingLevels, sourceSetDetail, type Recovered, type SourceRow } from "../api";
+import { CARD_TYPE, cardDrag, cards, detailsLine, duration, normalized, recordingDetailKeys, recordingDetailLabel, wavePath, type Card } from "../media/logic";
 import { canRecord } from "../capture/recorder.ts";
+import { parsePattern, readName, writesFor } from "../media/names";
+import { dbLabel, levelNotes, levelsTsv, type Levels } from "../media/levels";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { defaultLabel, formatElapsed, meterFill } from "../capture/pcm.ts";
 import {
   armDiscard,
@@ -44,7 +47,173 @@ export const mediaPanel: PanelDef = {
     const bar = h("div", { className: "rec-bar" });
     const recoveredBox = h("div", { className: "rec-recovered" });
     const list = h("div");
-    el.append(bar, recoveredBox, list);
+    // Details read from the recordings' file names by a pattern.
+    const NAME_KEY = "wugs.media.namePattern";
+    const namePattern = h("input", { type: "text", className: "bin-pattern", ariaLabel: "File name pattern", placeholder: "{date}_{participants}_{genre}" });
+    try {
+      namePattern.value = localStorage.getItem(NAME_KEY) ?? "{date}_{participants}_{genre}";
+    } catch {
+      namePattern.value = "{date}_{participants}_{genre}";
+    }
+    const replaceBox = h("input", { type: "checkbox" });
+    const nameNote = h("p", { className: "note" });
+    const namePreview = h("table", { className: "pg-table bin-names" });
+    const fillNames = h("button", { type: "button", textContent: "Fill details" });
+    const namesBox = h(
+      "details",
+      { className: "bin-from-names" },
+      h("summary", { textContent: "Details from file names" }),
+      h("p", { className: "note", textContent: "Write how your files are named, with the details in braces: {date}, {place}, {participants}, {genre}, {recorded_by}, any other name, or {skip} for a part to leave out. 20260312_Ana_story.wav under {date}_{participants}_{genre} gives the date 2026-03-12, Ana and story." }),
+      h("div", { className: "cc-bar" }, namePattern, h("label", { title: "Write over details already filled in" }, replaceBox, " Replace filled details"), fillNames),
+      nameNote,
+      h("div", { className: "pg-rows" }, namePreview),
+    );
+    /** Each recording with audio, what the pattern reads from its name, and what would be written. */
+    const nameReads = () => {
+      const p = parsePattern(namePattern.value);
+      if ("error" in p) return { error: p.error, rows: [] as { src: SourceRow; read: [string, string][] | null; writes: [string, string][] }[] };
+      return {
+        error: null,
+        keys: p.keys,
+        rows: sources.filter((x) => x.kind === "audio" && x.hasMedia).map((src) => {
+          const read = readName(p, src.label);
+          return { src, read, writes: read === null ? [] : writesFor(read, src.details, replaceBox.checked) };
+        }),
+      };
+    };
+    function drawNames() {
+      const r = nameReads();
+      if (r.error !== null) {
+        nameNote.textContent = r.error;
+        namePreview.replaceChildren();
+        fillNames.disabled = true;
+        return;
+      }
+      const keys = r.keys ?? [];
+      const fits = r.rows.filter((x) => x.read !== null).length;
+      const writes = r.rows.reduce((n, x) => n + x.writes.length, 0);
+      nameNote.textContent = r.rows.length === 0 ? "No recordings yet." : `${fits} of ${r.rows.length} file names fit the pattern; ${writes} ${writes === 1 ? "detail" : "details"} would be filled.`;
+      fillNames.disabled = writes === 0;
+      namePreview.replaceChildren(
+        h("thead", {}, h("tr", {}, h("th", { scope: "col", textContent: "Recording" }), ...keys.map((k) => h("th", { scope: "col", textContent: recordingDetailLabel(k) })))),
+        h(
+          "tbody",
+          {},
+          ...r.rows.slice(0, 50).map((x) =>
+            h(
+              "tr",
+              { className: x.read === null ? "bin-nofit" : "" },
+              h("th", { scope: "row", textContent: x.src.label || "(unnamed)" }),
+              ...(x.read === null
+                ? [h("td", { colSpan: Math.max(1, keys.length), className: "note", textContent: "does not fit" })]
+                : keys.map((k) => {
+                    const v = x.read!.find(([d]) => d === k)?.[1] ?? "";
+                    const writing = x.writes.some(([d]) => d === k);
+                    return h("td", { className: writing ? "bin-new" : "", textContent: v, title: writing ? "Will be filled" : "Already so, or kept" });
+                  })),
+            ),
+          ),
+        ),
+      );
+    }
+    namePattern.oninput = () => {
+      try {
+        localStorage.setItem(NAME_KEY, namePattern.value);
+      } catch {
+        /* kept for this session */
+      }
+      drawNames();
+    };
+    replaceBox.onchange = drawNames;
+    fillNames.onclick = async () => {
+      const r = nameReads();
+      if (r.error !== null) return;
+      fillNames.disabled = true;
+      let written = 0;
+      try {
+        for (const x of r.rows)
+          for (const [key, value] of x.writes) {
+            sources = await sourceSetDetail({ source: x.src.id, key, value });
+            written += 1;
+          }
+        showToast({ tone: "info", lines: [`Filled ${written} ${written === 1 ? "detail" : "details"} from the file names.`] });
+      } catch (e) {
+        showToast({ tone: "error", lines: [`Filled ${written} before a problem: ${errorText(e)}`] });
+      }
+      drawList();
+    };
+    // Recording levels: peak, loudness, the room's noise, clipping.
+    const levelsNote = h("p", { className: "note" });
+    const levelsTable = h("table", { className: "pg-table bin-levels" });
+    const checkLevels = h("button", { type: "button", textContent: "Check levels", title: "Read every recording here once: its peak, how loud the speech is against the room's noise, and where it clips" });
+    const copyLevels = h("button", { type: "button", textContent: "Copy table", disabled: true });
+    let levelRows: { name: string; levels: Levels }[] = [];
+    const levelsBox = h(
+      "details",
+      { className: "bin-levels-box" },
+      h("summary", { textContent: "Recording levels" }),
+      h("p", { className: "note", textContent: "How well each recording was made: the loudest moment, the speech level and the room's noise under it (in dB below full scale), and where it clips. Worth a look before analysing pitch or formants, and before depositing." }),
+      h("div", { className: "cc-bar" }, checkLevels, copyLevels),
+      levelsNote,
+      h("div", { className: "pg-rows" }, levelsTable),
+    );
+    const drawLevels = () => {
+      const flagged = levelRows.filter((r) => levelNotes(r.levels).length > 0).length;
+      levelsNote.textContent = levelRows.length === 0 ? "" : flagged === 0 ? `All ${levelRows.length} recordings read look fine.` : `${flagged} of ${levelRows.length} recordings have something to look at.`;
+      copyLevels.disabled = levelRows.length === 0;
+      levelsTable.replaceChildren(
+        ...(levelRows.length === 0
+          ? []
+          : [
+              h("thead", {}, h("tr", {}, ...["Recording", "Length", "Peak", "Speech", "Room", "Clips", "Notes"].map((t) => h("th", { scope: "col", textContent: t })))),
+              h(
+                "tbody",
+                {},
+                ...levelRows.map(({ name, levels: l }) => {
+                  const notes = levelNotes(l);
+                  return h(
+                    "tr",
+                    { className: notes.length > 0 ? "bin-flag" : "" },
+                    h("th", { scope: "row", textContent: name }),
+                    h("td", { textContent: duration(l.durationMs) }),
+                    h("td", { className: "num", textContent: dbLabel(l.peakDb) }),
+                    h("td", { className: "num", textContent: dbLabel(l.speechDb) }),
+                    h("td", { className: "num", textContent: dbLabel(l.floorDb) }),
+                    h("td", { className: "num", textContent: String(l.clips) }),
+                    h("td", { textContent: notes.length === 0 ? "Fine" : notes.join(" ") }),
+                  );
+                }),
+              ),
+            ]),
+      );
+    };
+    checkLevels.onclick = async () => {
+      checkLevels.disabled = true;
+      levelRows = [];
+      const audio = sources.filter((x) => x.kind === "audio" && x.hasMedia);
+      let missing = 0;
+      try {
+        for (const [i, src] of audio.entries()) {
+          levelsNote.textContent = `Reading ${i + 1} of ${audio.length}…`;
+          const l = await recordingLevels({ sourceId: src.id });
+          if (l === null) missing += 1;
+          else levelRows.push({ name: src.label || "(unnamed)", levels: l });
+          drawLevels();
+        }
+      } catch (e) {
+        showToast({ tone: "error", lines: [`Could not read the levels: ${errorText(e)}`] });
+      } finally {
+        checkLevels.disabled = false;
+      }
+      drawLevels();
+      if (missing > 0) levelsNote.textContent += ` ${missing} ${missing === 1 ? "recording is" : "recordings are"} not on this computer.`;
+    };
+    copyLevels.onclick = () =>
+      void writeText(levelsTsv(levelRows)).then(
+        () => showToast({ tone: "info", lines: ["Copied the recording levels as a table."] }),
+        (e) => showToast({ tone: "error", lines: [errorText(e)] }),
+      );
+    el.append(bar, recoveredBox, list, namesBox, levelsBox);
     let sources: SourceRow[] = [];
     let recovered: Recovered[] = [];
     let recoveredError: string | null = null;
@@ -241,7 +410,53 @@ export const mediaPanel: PanelDef = {
     // A card replaced mid-drag never gets its dragend, so redraws wait for the drag to end.
     let redrawAfterDrag = false;
     let redrawTimer = 0;
+    /** The recording whose details are open under the cards. */
+    let detailsFor: string | null = null;
+    let detailsPending = false;
+    list.addEventListener("focusout", () =>
+      window.setTimeout(() => {
+        if (detailsPending && !list.contains(document.activeElement)) {
+          detailsPending = false;
+          drawList();
+        }
+      }),
+    );
+    const detailsSection = (): HTMLElement | null => {
+      const src = sources.find((x) => x.id === detailsFor);
+      if (src === undefined) return null;
+      const close = h("button", { type: "button", textContent: "Close", onclick: () => ((detailsFor = null), drawList()) });
+      return h(
+        "section",
+        { className: "bin-details", ariaLabel: `Details of ${src.label}` },
+        h("div", { className: "bin-details-head" }, h("h3", { textContent: `Details of «${src.label || "(unnamed recording)"}»` }), close),
+        h("p", { className: "note", textContent: "What an archive asks about a recording. The catalogue sheet uses its date and place for a text that has none of its own." }),
+        ...recordingDetailKeys(src.details).map((key) => {
+          const had = src.details.find(([k]) => k === key)?.[1] ?? "";
+          const field = h("input", { value: had, className: "bin-detail", ariaLabel: recordingDetailLabel(key), placeholder: key === "date" ? "YYYY-MM-DD" : "" });
+          field.dataset.key = key;
+          let sent = had;
+          const save = () => {
+            const next = field.value.trim();
+            if (next === sent) return;
+            sent = next;
+            void attempt(async () => {
+              sources = await sourceSetDetail({ source: src.id, key, value: next });
+              // Saving on leaving a field must not redraw under the next one.
+              if (list.contains(document.activeElement)) detailsPending = true;
+              else drawList();
+            });
+          };
+          field.onkeydown = (e) => {
+            if (e.key === "Enter") save();
+          };
+          field.onblur = save;
+          return h("label", { className: "bin-detail-row" }, h("span", { textContent: recordingDetailLabel(key) }), field);
+        }),
+      );
+    };
+
     const drawList = () => {
+      drawNames();
       if (cardDrag.active()) {
         redrawAfterDrag = true;
         // A dragend the webview lost would leave the bin stale: look again once the drag has lapsed.
@@ -268,6 +483,7 @@ export const mediaPanel: PanelDef = {
       const others = sources.filter((x) => !(x.kind === "audio" && x.hasMedia));
       list.replaceChildren(
         bin.length === 0 ? emptyState("No recordings yet", "Record above, import one on the Timeline, or drop a recording here.", "Nothing for the wug to listen to yet.") : h("div", { className: "bin-grid", role: "list" }, ...bin.map((c) => card(c, shown))),
+        detailsSection() ?? "",
         others.length === 0
           ? ""
           : h("p", { className: "note bin-others", textContent: `Also in the project, without audio here: ${others.map((x) => `${x.label || x.id} (${x.access ?? "open"})`).join(", ")}.` }),
@@ -352,6 +568,18 @@ export const mediaPanel: PanelDef = {
         h("div", { className: "bin-name", textContent: c.label }),
         h("div", { className: "bin-meta" }, h("span", { className: "bin-time", textContent: typeof w === "object" ? duration(w.durationMs) : "" }), h("span", { className: `access access-${c.access}`, textContent: c.access })),
         h("div", { className: "note bin-where", textContent: where }),
+        h("button", {
+          type: "button",
+          className: "link-button bin-details-open",
+          textContent: detailsLine(sources.find((x) => x.id === c.id)?.details ?? []),
+          title: "Date, place, who recorded it and more, for the archive",
+          ondblclick: (e: MouseEvent) => e.stopPropagation(),
+          onclick: () => {
+            detailsFor = detailsFor === c.id ? null : c.id;
+            drawList();
+            list.querySelector<HTMLInputElement>(".bin-detail")?.focus();
+          },
+        }),
         button,
       );
       el.ondragstart = (e) => {

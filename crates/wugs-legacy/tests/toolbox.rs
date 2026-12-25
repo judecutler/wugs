@@ -88,7 +88,7 @@ fn fixture_reads_as_intended() {
 fn round_trip_is_identical() {
     let (root, mut p) = temp_project();
     let r = import_toolbox(&mut p, DB).unwrap();
-    assert_eq!((r.entries_created, r.senses_created, r.variants_created), (7, 9, 2), "everything imported once");
+    assert_eq!((r.entries_created, r.senses_created, r.variants_created, r.examples_created), (7, 9, 2, 2), "everything imported once");
     assert_eq!(canon(&export_toolbox(&p).unwrap()), canon(DB), "export has every line, in place");
     fs::remove_dir_all(root).ok();
 }
@@ -98,9 +98,50 @@ fn report_counts_every_verbatim_line() {
     let (root, mut p) = temp_project();
     let r = import_toolbox(&mut p, DB).unwrap();
     let want: BTreeMap<String, usize> =
-        [("cf", 1), ("dt", 5), ("ge", 1), ("gn", 1), ("nt", 2), ("xe", 2), ("xv", 2)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        [("cf", 1), ("dt", 5), ("ge", 1), ("gn", 1)].into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     assert_eq!(r.markers_kept_verbatim.0, want, "uncarried markers, plus the repeated \\ge, counted by marker");
     assert_eq!(r.duplicate_headwords, 1, "second bank without \\hm reported");
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn nt_is_a_sense_note_and_goes_back_out_with_edits() {
+    let (root, mut p) = temp_project();
+    import_toolbox(&mut p, DB).unwrap();
+    let yuz1 = p.proj.entities_of_kind("lexeme").unwrap().into_iter().find(|l| p.proj.field_str(l, "lemma").unwrap().as_deref() == Some("yüz") && p.proj.field_num(l, "homograph").unwrap() == Some(1.0)).unwrap();
+    let sense = p.proj.ordered_children("lexeme", &yuz1, "sense").unwrap()[0].clone();
+    assert_eq!(p.proj.field_str(&sense, "notes").unwrap().as_deref(), Some("body part;\ncontinues on a second line"));
+    p.set_sense_text(&sense, "notes", "body part").unwrap();
+    let out = export_toolbox(&p).unwrap();
+    assert!(out.contains("\\nt body part\n"), "{out}");
+    assert!(!out.contains("continues on a second line"), "{out}");
+    // A note typed in wugs on an entry with none gets its own line after the sense's.
+    let kopek = p.proj.entities_of_kind("lexeme").unwrap().into_iter().find(|l| p.proj.field_str(l, "lemma").unwrap().as_deref() == Some("köpek")).unwrap();
+    let ks = p.proj.ordered_children("lexeme", &kopek, "sense").unwrap()[0].clone();
+    p.set_sense_text(&ks, "notes", "also a term of abuse").unwrap();
+    let out = export_toolbox(&p).unwrap();
+    assert!(out.contains("\\nt also a term of abuse"), "{out}");
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn et_and_bw_say_where_a_word_comes_from() {
+    let (root, mut p) = temp_project();
+    let db = "\\_sh v3.0  400  MDF 4.0\n\n\\lx kabayo\n\\ps n\n\\ge horse\n\\et < Sp. caballo\n\\bw Spanish\n\n\\lx asu\n\\ps n\n\\ge dog\n";
+    let r = import_toolbox(&mut p, db).unwrap();
+    assert!(r.markers_kept_verbatim.0.is_empty(), "{:?}", r.markers_kept_verbatim.0);
+    let kabayo = lexeme(&p, "kabayo", None);
+    assert_eq!(s(&p, &kabayo, "etymology").as_deref(), Some("< Sp. caballo"));
+    assert_eq!(s(&p, &kabayo, "borrowed-from").as_deref(), Some("Spanish"));
+    let out = export_toolbox(&p).unwrap();
+    assert!(out.contains("\\lx kabayo\n\\ps n\n\\ge horse\n\\et < Sp. caballo\n\\bw Spanish\n"), "lines keep their place: {out}");
+    // Typed in wugs: written at the end of the record; emptied: no line.
+    let asu = lexeme(&p, "asu", None);
+    p.set_lexeme_field(&asu, "borrowed-from", "Malay").unwrap();
+    p.set_lexeme_field(&kabayo, "borrowed-from", "").unwrap();
+    let out = export_toolbox(&p).unwrap();
+    assert!(out.contains("\\lx asu\n\\ps n\n\\ge dog\n\\bw Malay\n"), "{out}");
+    assert!(!out.contains("\\bw Spanish"), "{out}");
     fs::remove_dir_all(root).ok();
 }
 
@@ -209,6 +250,35 @@ fn edits_made_in_wugs_reach_the_export() {
 }
 
 #[test]
+fn examples_come_in_with_their_sense_and_go_back_out() {
+    let (root, mut p) = temp_project();
+    import_toolbox(&mut p, DB).unwrap();
+    let kopek = lexeme(&p, "köpek", None);
+    let ks = senses(&p, &kopek)[0].clone();
+    let ex = p.examples(&ks).unwrap();
+    assert_eq!((ex.len(), ex[0].sentence.as_str(), ex[0].translation.as_str()), (1, "Köpek havladı.", "The dog barked."));
+    let gel = lexeme(&p, "gel", None);
+    assert_eq!(p.examples(&senses(&p, &gel)[0]).unwrap()[0].sentence, "Geldi.", "an example under \\sn 1 belongs to sense 1");
+    // Edited in wugs: the line keeps its place; a new example follows the sense's lines.
+    p.set_example_text(&ex[0].id, "translation", "The dog was barking.").unwrap();
+    p.add_example(&ks, "Köpek koştu.", "The dog ran.", None, None).unwrap();
+    p.add_example(&ks, "Köpek!", "", None, None).unwrap();
+    let out = canon(&export_toolbox(&p).unwrap());
+    let k: Vec<String> = out.records.iter().find(|r| r[0].1 == "köpek").unwrap().iter().map(|(m, v)| format!("{m} {v}")).collect();
+    assert_eq!(
+        k,
+        ["lx köpek", "ps n", "ge dog", "de a domesticated canine", "gn chien", "xv Köpek havladı.", "xe The dog was barking.", "va köpük", "dt 12/Mar/2004", "xv Köpek koştu.", "xe The dog ran.", "xv Köpek!"],
+        "no empty \\xe for an example without a translation"
+    );
+    let before = counts(&p);
+    let exported = export_toolbox(&p).unwrap();
+    let r = import_toolbox(&mut p, &exported).unwrap();
+    assert_eq!(r.entries_created, 0);
+    assert_eq!(counts(&p), before, "our own export re-imports onto itself");
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn invalid_input_is_rejected_without_writes() {
     let (root, mut p) = temp_project();
     let before = counts(&p);
@@ -300,5 +370,144 @@ fn homograph_numbers_export_as_written() {
     t.commit().unwrap();
     let out = canon(&export_toolbox(&p).unwrap());
     assert_eq!(out.records[0][1], ("hm".into(), "3".into()), "an edited number wins over the written text");
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn allomorphs_come_in_and_go_out_as_a_lines() {
+    let (root, mut p) = temp_project();
+    let db = "\\_sh v3.0  400  MDF 4.0\n\n\\lx -ler\n\\a -lar\n\\va -lér\n\\ps suf\n\\ge PL\n";
+    let r = import_toolbox(&mut p, db).unwrap();
+    assert_eq!(r.variants_created, 2);
+    let lex = lexeme(&p, "-ler", None);
+    let kinds: Vec<(Option<String>, Option<String>)> =
+        p.proj.ordered_children("lexeme", &lex, "form").unwrap().iter().map(|f| (s(&p, f, "kind"), s(&p, f, "form"))).collect();
+    assert_eq!(kinds, vec![(Some("allomorph".into()), Some("-lar".into())), (Some("variant".into()), Some("-lér".into()))]);
+    assert!(!r.markers_kept_verbatim.0.contains_key("a"), "\\a is carried, not kept verbatim");
+    assert_eq!(canon(&export_toolbox(&p).unwrap()), canon(db), "the lines go back where they were");
+    // An allomorph added in wugs goes out as a new \a line.
+    p.add_allomorph(&lex, "-lır").unwrap();
+    let out = export_toolbox(&p).unwrap();
+    assert!(out.contains("\\a -lır"), "{out}");
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn pronunciations_and_relations_come_in_and_go_back_out() {
+    let (root, mut p) = temp_project();
+    let db = "\\_sh v3.0  400  MDF 4.0\n\n\\lx dakila\n\\ph daˈkila\n\\ps adj\n\\ge big\n\\sy laki\n\\an liit\n\\cf tela2\n\\cf nowhere\n\n\\lx laki\n\\ps adj\n\\ge large\n\\sy dakila\n\n\\lx liit\n\\ge small\n\n\\lx tela\n\\hm 1\n\\ge river\n\n\\lx tela\n\\hm 2\n\\ge wade\n";
+    let r = import_toolbox(&mut p, db).unwrap();
+    assert_eq!((r.entries_created, r.pronunciations_created, r.relations_created), (5, 1, 3), "the synonym written on both entries is one relation");
+    assert_eq!(r.markers_kept_verbatim.0.get("cf"), Some(&1), "a \\cf naming no entry stays as written");
+    let big = lexeme(&p, "dakila", None);
+    assert_eq!(p.pronunciations(&big).unwrap()[0].form, "daˈkila");
+    let mut rel: Vec<(String, String)> = p.relations(&big).unwrap().into_iter().map(|r| (r.relation, s(&p, &r.other, "lemma").unwrap())).collect();
+    rel.sort();
+    assert_eq!(rel, vec![("antonym".into(), "liit".into()), ("compare".into(), "tela".into()), ("synonym".into(), "laki".into())]);
+    assert_eq!(p.relations(&lexeme(&p, "tela", Some(2.0))).unwrap().len(), 1, "\\cf tela2 names the second tela");
+    assert_eq!(canon(&export_toolbox(&p).unwrap()), canon(db), "every line goes back where it was");
+    // Renamed in wugs, the other end's line follows; a relation made in wugs gets its own line.
+    p.set_lexeme_field(&lexeme(&p, "laki", None), "lemma", "lakí").unwrap();
+    let small = lexeme(&p, "liit", None);
+    let large = lexeme(&p, "lakí", None);
+    p.add_relation(&small, "compare", &large).unwrap();
+    let out = canon(&export_toolbox(&p).unwrap());
+    assert!(out.records[0].contains(&("sy".to_string(), "lakí".to_string())), "{out:?}");
+    assert!(out.records[2].contains(&("cf".to_string(), "lakí".to_string())), "{out:?}");
+    // Importing it again adds nothing.
+    let before = counts(&p);
+    let again = import_toolbox(&mut p, db).unwrap();
+    assert_eq!(again.relations_created, 0);
+    assert_eq!(counts(&p).0, before.0);
+    fs::remove_dir_all(root).ok();
+}
+
+const TEXT: &str = include_str!("fixtures/sample-text.txt");
+
+#[test]
+fn interlinear_texts_come_in_word_by_word() {
+    use wugs_legacy::toolbox_text::{has_free_translation, import_toolbox_text, is_interlinear};
+    assert!(is_interlinear(TEXT) && has_free_translation(TEXT));
+    assert!(!is_interlinear(DB), "a lexicon is not a text");
+    let (root, mut p) = temp_project();
+    let (utt, _) = p.add_tier("utterance", "time-aligned", Some("transcription"), None).unwrap();
+    let (tr, _) = p.add_translation_tier("translation", &utt).unwrap();
+    // A root whose form and gloss match one sense is linked to it.
+    let ((_, count), _) = p.add_lexeme("kani", "count").unwrap();
+    let r = import_toolbox_text(&mut p, TEXT, "sample-text", &utt, Some(&tr)).unwrap();
+    assert_eq!((r.texts.len(), r.sentences, r.words, r.morphs), (2, 3, 7, 9));
+    assert_eq!((r.translations, r.notes, r.timed, r.linked), (2, 1, 1, 2));
+    assert_eq!(r.not_carried.0.get("ps"), None, "a \\ps line under the morphs is carried: {:?}", r.not_carried.0);
+    let title = |t: &str| p.proj.field_str(t, "title").unwrap().unwrap();
+    assert_eq!((title(&r.texts[0]).as_str(), title(&r.texts[1]).as_str()), ("Counting", "Market"));
+    let segs: Vec<String> = p.proj.ordered_children("text", &r.texts[0], "segment").unwrap().into_iter().filter(|s| p.proj.field_str(s, "tier").unwrap().as_deref() == Some(utt.as_str())).collect();
+    let content = |s: &str| p.proj.field_str(s, "content").unwrap().unwrap();
+    assert_eq!(content(&segs[0]), "nikani ŋai");
+    assert_eq!(content(&segs[1]), "kanima toru kesi", "the second bundle continues the sentence");
+    assert_eq!((p.proj.field_num(&segs[0], "start").unwrap(), p.proj.field_num(&segs[0], "end").unwrap()), (Some(1250.0), Some(3900.0)));
+    assert_eq!(p.segment_notes(&segs[0]).unwrap()[0].1, "Speaker counts on her fingers.");
+    // Words and their morphs, markers turned into types.
+    let toks = p.proj.members(&segs[1]).unwrap();
+    let morphs: Vec<(String, String, String, Option<String>)> = p
+        .proj
+        .members(&toks[0])
+        .unwrap()
+        .iter()
+        .map(|m| {
+            let f = |k: &str| p.proj.field_str(m, k).unwrap().unwrap_or_default();
+            (f("surface"), f("type"), f("gloss"), p.proj.field_str(m, "sense").unwrap())
+        })
+        .collect();
+    assert_eq!(morphs, vec![("kani".into(), "root".into(), "count".into(), Some(count.clone())), ("ma".into(), "clitic".into(), "FOC".into(), None)]);
+    // Each morph keeps its part of speech from the \\ps line.
+    let first: Vec<String> = p.proj.members(&segs[0]).unwrap().iter().flat_map(|t| p.proj.members(t).unwrap()).map(|m| p.proj.field_str(&m, "x.toolbox.ps").unwrap().unwrap_or_default()).collect();
+    assert_eq!(first, ["pro-", "v", "num"]);
+    // The translation pairs with its sentence.
+    let tr_segs = p.proj.children_by_ref("parent", &segs[0], "segment").unwrap();
+    assert_eq!(content(&tr_segs[0]), "I count one.");
+    // Back out as Toolbox writes it, morphs and glosses under their words.
+    let sentences: Vec<(String, Option<String>)> = segs.iter().map(|s| (s.clone(), p.proj.children_by_ref("parent", s, "segment").unwrap().first().map(|t| content(t)))).collect();
+    let out = wugs_legacy::toolbox_text::export_toolbox_text(&p, "Counting", &sentences).unwrap();
+    assert!(out.contains("\\ref Counting.001\n\\ELANBegin 00:00:01.250\n\\ELANEnd 00:00:03.900\n\\tx nikani     ŋai\n\\mb ni-  kani  ŋai\n\\ge 1SG- count one\n\\ps pro- v     num\n\\ft I count one.\n\\nt Speaker counts on her fingers.\n"), "{out}");
+    assert!(out.contains("\\tx kanima     toru kesi\n\\mb kani  =ma  toru kesi\n\\ge count =FOC two  three\n"), "{out}");
+    // A fresh project reads the export back to the same words, morphs and glosses.
+    let (root2, mut q) = temp_project();
+    let (utt2, _) = q.add_tier("utterance", "time-aligned", Some("transcription"), None).unwrap();
+    let (tr2, _) = q.add_translation_tier("translation", &utt2).unwrap();
+    let back = import_toolbox_text(&mut q, &out, "x", &utt2, Some(&tr2)).unwrap();
+    assert_eq!((back.sentences, back.words, back.morphs, back.translations, back.notes, back.timed), (2, 5, 7, 2, 1, 1));
+    fs::remove_dir_all(root2).ok();
+    // The same file again adds nothing.
+    let again = import_toolbox_text(&mut p, TEXT, "sample-text", &utt, Some(&tr)).unwrap();
+    assert_eq!((again.texts.len(), again.matched.len()), (0, 2));
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn glossed_examples_from_a_paper_come_in_glossed() {
+    use wugs_legacy::igt_text::{has_translations, import_glossed_examples, is_glossed_examples};
+    let input = "(1) ni-kani ŋai\n    1SG-count one\n    'I count one.'\n\n(2) kani=ma toru\n    count=FOC two\n    'Count two!' (notes)\n";
+    assert!(is_glossed_examples(input) && has_translations(input));
+    let (root, mut p) = temp_project();
+    let (utt, _) = p.add_tier("utterance", "time-aligned", Some("transcription"), None).unwrap();
+    let (tr, _) = p.add_translation_tier("translation", &utt).unwrap();
+    let ((_, count), _) = p.add_lexeme("kani", "count").unwrap();
+    let r = import_glossed_examples(&mut p, input, "Handout", &utt, Some(&tr)).unwrap();
+    assert_eq!((r.texts.len(), r.sentences, r.words, r.morphs, r.translations, r.notes, r.linked), (1, 2, 4, 6, 2, 1, 2));
+    let segs: Vec<String> = p.proj.ordered_children("text", &r.texts[0], "segment").unwrap().into_iter().filter(|s| p.proj.field_str(s, "tier").unwrap().as_deref() == Some(utt.as_str())).collect();
+    assert_eq!(p.proj.field_str(&segs[0], "content").unwrap().as_deref(), Some("nikani ŋai"));
+    assert_eq!(p.proj.field_str(&segs[0], "x.igt.number").unwrap().as_deref(), Some("1"));
+    let toks = p.proj.members(&segs[0]).unwrap();
+    let first: Vec<(String, String, Option<String>)> = p
+        .proj
+        .members(&toks[0])
+        .unwrap()
+        .iter()
+        .map(|m| (p.proj.field_str(m, "surface").unwrap().unwrap(), p.proj.field_str(m, "type").unwrap().unwrap(), p.proj.field_str(m, "sense").unwrap()))
+        .collect();
+    assert_eq!(first, vec![("ni".into(), "prefix".into(), None), ("kani".into(), "root".into(), Some(count))]);
+    assert_eq!(p.segment_notes(&segs[1]).unwrap()[0].1, "(notes)");
+    let again = import_glossed_examples(&mut p, input, "Handout", &utt, Some(&tr)).unwrap();
+    assert_eq!((again.texts.len(), again.matched.len()), (0, 1));
     fs::remove_dir_all(root).ok();
 }

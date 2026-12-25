@@ -26,11 +26,26 @@ struct Tier {
     lt_ref: Option<String>,
     constraints: Option<String>,
     participant: Option<String>,
+    /// The tier's language (`LANG_REF`) with its label and definition, as imported.
+    lang: Option<(String, Option<String>, Option<String>)>,
     order: f64,
 }
 
 /// Render a text as an `.eaf` document. Reads the projection only.
 pub fn export_eaf(project: &Project, text: &str) -> Result<String, String> {
+    export_eaf_with_media(project, text, None)
+}
+
+/// A recording for ELAN to open with the file: its absolute `file:` URL and
+/// the path relative to the `.eaf`, which ELAN tries when the first is gone.
+pub struct Media<'a> {
+    pub url: &'a str,
+    pub relative: &'a str,
+    pub mime: &'a str,
+}
+
+/// `export_eaf`, with a `MEDIA_DESCRIPTOR` naming the recording when given.
+pub fn export_eaf_with_media(project: &Project, text: &str, media: Option<Media>) -> Result<String, String> {
     let p = &project.proj;
     if p.entity_kind(text)?.as_deref() != Some("text") {
         return Err(format!("{text} is not a text"));
@@ -72,6 +87,10 @@ pub fn export_eaf(project: &Project, text: &str) -> Result<String, String> {
             lt_ref: p.field_str(&id, F_LING_TYPE)?,
             constraints: p.field_str(&id, F_CONSTRAINTS)?,
             participant: p.field_str(&id, F_PARTICIPANT)?,
+            lang: match p.field_text(&id, "language")? {
+                Some(l) => Some((l, p.field_text(&id, F_LANG_LABEL)?, p.field_text(&id, F_LANG_DEF)?)),
+                None => None,
+            },
             order: p.field_num(&id, F_TIER_ORDER)?.unwrap_or(f64::MAX),
             parent,
             id,
@@ -151,6 +170,9 @@ pub fn export_eaf(project: &Project, text: &str) -> Result<String, String> {
         if let Some(pt) = &t.participant {
             node = node.with_attr("PARTICIPANT", pt);
         }
+        if let Some((l, _, _)) = &t.lang {
+            node = node.with_attr("LANG_REF", l);
+        }
 
         let mut last_in_group: HashMap<&str, &str> = HashMap::new();
         for s in segs.iter().filter(|s| s.tier == t.id) {
@@ -180,10 +202,101 @@ pub fn export_eaf(project: &Project, text: &str) -> Result<String, String> {
         tier_nodes.push(node);
     }
 
-    let mut header = XmlNode::new("HEADER")
-        .with_attr("MEDIA_FILE", "")
-        .with_attr("TIME_UNITS", "milliseconds")
-        .with_child(XmlNode::new("PROPERTY").with_attr("NAME", PROP_TEXT).with_text(text));
+    // The glossing as ELAN's usual interlinear tiers under each tier whose
+    // segments hold words: words (a subdivision of the segment), morphs (a
+    // subdivision of the word) and glosses (an association of the morph).
+    let mut analysis_types = false;
+    for t in &tiers {
+        let mut words = XmlNode::new("TIER").with_attr("LINGUISTIC_TYPE_REF", TYPE_WORDS);
+        let mut morphs = XmlNode::new("TIER").with_attr("LINGUISTIC_TYPE_REF", TYPE_MORPHS);
+        let mut glosses = XmlNode::new("TIER").with_attr("LINGUISTIC_TYPE_REF", TYPE_GLOSSES);
+        let mut any_morph = false;
+        let mut any_word = false;
+        // Tiers an ELAN file kept on its words or morphs (a part of speech), by name.
+        let mut word_notes: BTreeMap<String, XmlNode> = BTreeMap::new();
+        let mut morph_notes: BTreeMap<String, XmlNode> = BTreeMap::new();
+        let mut fresh = |prefix: &str| loop {
+            counter += 1;
+            let candidate = format!("{prefix}{counter}");
+            if used_ann_ids.insert(candidate.clone()) {
+                break candidate;
+            }
+        };
+        for s in segs.iter().filter(|s| s.tier == t.id) {
+            let tokens: Vec<String> = p.members(&s.id)?.into_iter().filter(|tok| !p.is_punct_token(tok) && !p.is_tombstoned(tok).unwrap_or(true)).collect();
+            let mut prev_word: Option<String> = None;
+            for tok in tokens {
+                let wid = fresh("w");
+                let mut wn = XmlNode::new("REF_ANNOTATION").with_attr("ANNOTATION_ID", &wid).with_attr("ANNOTATION_REF", &ann_eaf[s.id.as_str()]);
+                if let Some(prev) = prev_word.replace(wid.clone()) {
+                    wn = wn.with_attr("PREVIOUS_ANNOTATION", &prev);
+                }
+                let form = p.field_str(&tok, "form")?.unwrap_or_default();
+                words = words.with_child(XmlNode::new("ANNOTATION").with_child(wn.with_child(XmlNode::new("ANNOTATION_VALUE").with_text(&form))));
+                any_word = true;
+                kept_notes(p, &tok, &wid, TYPE_WORD_NOTES, &mut word_notes, &mut fresh)?;
+                let ms: Vec<String> = p.members(&tok)?.into_iter().filter(|m| !p.is_tombstoned(m).unwrap_or(true)).collect();
+                let root_at = ms.iter().position(|m| p.field_str(m, "type").ok().flatten().as_deref() == Some("root"));
+                let mut prev_morph: Option<String> = None;
+                for (i, m) in ms.iter().enumerate() {
+                    let mid = fresh("m");
+                    let mut mn = XmlNode::new("REF_ANNOTATION").with_attr("ANNOTATION_ID", &mid).with_attr("ANNOTATION_REF", &wid);
+                    if let Some(prev) = prev_morph.replace(mid.clone()) {
+                        mn = mn.with_attr("PREVIOUS_ANNOTATION", &prev);
+                    }
+                    let surface = p.field_str(m, "surface")?.unwrap_or_default();
+                    let kind = p.field_str(m, "type")?.unwrap_or_default();
+                    let shown = marked(&surface, &kind, root_at.is_some_and(|r| i < r));
+                    morphs = morphs.with_child(XmlNode::new("ANNOTATION").with_child(mn.with_child(XmlNode::new("ANNOTATION_VALUE").with_text(&shown))));
+                    let gloss = p.field_str(m, "gloss")?.unwrap_or_default();
+                    let gid = fresh("g");
+                    let gn = XmlNode::new("REF_ANNOTATION").with_attr("ANNOTATION_ID", &gid).with_attr("ANNOTATION_REF", &mid);
+                    glosses = glosses.with_child(XmlNode::new("ANNOTATION").with_child(gn.with_child(XmlNode::new("ANNOTATION_VALUE").with_text(&gloss))));
+                    any_morph = true;
+                    kept_notes(p, m, &mid, TYPE_MORPH_NOTES, &mut morph_notes, &mut fresh)?;
+                }
+            }
+        }
+        if !any_word {
+            continue;
+        }
+        analysis_types = true;
+        let base = &tier_eaf[t.id.as_str()];
+        let words_id = unique(&format!("{base} words"), &mut used_tier_ids);
+        words = words.with_attr("TIER_ID", &words_id).with_attr("PARENT_REF", base);
+        if let Some(pt) = &t.participant {
+            words = words.with_attr("PARTICIPANT", pt);
+        }
+        tier_nodes.push(words);
+        for (name, node) in word_notes {
+            let id = unique(&name, &mut used_tier_ids);
+            tier_nodes.push(node.with_attr("TIER_ID", &id).with_attr("PARENT_REF", &words_id));
+            types.insert(TYPE_WORD_NOTES.into(), (false, Some("Symbolic_Association".into())));
+        }
+        if any_morph {
+            let morphs_id = unique(&format!("{base} morphs"), &mut used_tier_ids);
+            tier_nodes.push(morphs.with_attr("TIER_ID", &morphs_id).with_attr("PARENT_REF", &words_id));
+            let glosses_id = unique(&format!("{base} glosses"), &mut used_tier_ids);
+            tier_nodes.push(glosses.with_attr("TIER_ID", &glosses_id).with_attr("PARENT_REF", &morphs_id));
+            for (name, node) in morph_notes {
+                let id = unique(&name, &mut used_tier_ids);
+                tier_nodes.push(node.with_attr("TIER_ID", &id).with_attr("PARENT_REF", &morphs_id));
+                types.insert(TYPE_MORPH_NOTES.into(), (false, Some("Symbolic_Association".into())));
+            }
+        }
+    }
+    if analysis_types {
+        types.insert(TYPE_WORDS.into(), (false, Some("Symbolic_Subdivision".into())));
+        types.insert(TYPE_MORPHS.into(), (false, Some("Symbolic_Subdivision".into())));
+        types.insert(TYPE_GLOSSES.into(), (false, Some("Symbolic_Association".into())));
+    }
+
+    let mut header = XmlNode::new("HEADER").with_attr("MEDIA_FILE", "").with_attr("TIME_UNITS", "milliseconds");
+    // The schema puts media descriptors before the properties.
+    if let Some(m) = &media {
+        header = header.with_child(XmlNode::new("MEDIA_DESCRIPTOR").with_attr("MEDIA_URL", m.url).with_attr("MIME_TYPE", m.mime).with_attr("RELATIVE_MEDIA_URL", m.relative));
+    }
+    header = header.with_child(XmlNode::new("PROPERTY").with_attr("NAME", PROP_TEXT).with_text(text));
     if let Some(title) = p.field_str(text, "title")? {
         header = header.with_child(XmlNode::new("PROPERTY").with_attr("NAME", PROP_TITLE).with_text(&title));
     }
@@ -212,6 +325,21 @@ pub fn export_eaf(project: &Project, text: &str) -> Result<String, String> {
         }
         doc.children.push(lt);
     }
+    // Each tier language once, as ELAN declares them (after the types, before the constraints).
+    let mut langs: BTreeMap<&str, (&Option<String>, &Option<String>)> = BTreeMap::new();
+    for t in &tiers {
+        if let Some((l, label, def)) = &t.lang {
+            langs.entry(l.as_str()).or_insert((label, def));
+        }
+    }
+    for (l, (label, def)) in langs {
+        let mut node = XmlNode::new("LANGUAGE");
+        if let Some(d) = def {
+            node = node.with_attr("LANG_DEF", d);
+        }
+        node = node.with_attr("LANG_ID", l).with_attr("LANG_LABEL", label.as_deref().unwrap_or(l));
+        doc.children.push(node);
+    }
     for (desc, stereotype) in ELAN_CONSTRAINTS {
         doc.children.push(
             XmlNode::new("CONSTRAINT")
@@ -220,6 +348,39 @@ pub fn export_eaf(project: &Project, text: &str) -> Result<String, String> {
         );
     }
     Ok(doc.to_xml())
+}
+
+/// A word's or morph's `x.elan.<tier>` fields, each an annotation on its own
+/// tier under the word or morph (`ann` its annotation id here).
+fn kept_notes(p: &wugs_projection::Projection, of: &str, ann: &str, kind: &str, tiers: &mut BTreeMap<String, XmlNode>, fresh: &mut impl FnMut(&str) -> String) -> Result<(), String> {
+    for (field, value) in p.fields_of(of)? {
+        let Some(name) = field.strip_prefix(F_KEPT_TIER) else { continue };
+        let Some(text) = value.as_str().filter(|t| !t.is_empty()) else { continue };
+        let id = fresh("x");
+        let node = XmlNode::new("REF_ANNOTATION").with_attr("ANNOTATION_ID", &id).with_attr("ANNOTATION_REF", ann);
+        let tier = tiers.entry(name.to_string()).or_insert_with(|| XmlNode::new("TIER").with_attr("LINGUISTIC_TYPE_REF", kind));
+        tier.children.push(XmlNode::new("ANNOTATION").with_child(node.with_child(XmlNode::new("ANNOTATION_VALUE").with_text(text))));
+    }
+    Ok(())
+}
+
+/// A morph as an interlinear line shows it: its Leipzig marker on the side
+/// that joins the root (`ni-`, `-ler`, `=ma`, `<um>`); a surface that already
+/// carries one, as FLEx writes them, is kept as it is.
+fn marked(surface: &str, kind: &str, before_root: bool) -> String {
+    if surface.starts_with(['-', '=', '~', '<']) || surface.ends_with(['-', '=', '~', '>']) {
+        return surface.to_string();
+    }
+    match kind {
+        "prefix" => format!("{surface}-"),
+        "suffix" => format!("-{surface}"),
+        "infix" => format!("<{surface}>"),
+        "clitic" if before_root => format!("{surface}="),
+        "clitic" => format!("={surface}"),
+        "reduplication" if before_root => format!("{surface}~"),
+        "reduplication" => format!("~{surface}"),
+        _ => surface.to_string(),
+    }
 }
 
 fn unique(base: &str, used: &mut HashSet<String>) -> String {

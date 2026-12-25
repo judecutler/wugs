@@ -12,7 +12,9 @@ use crate::lexicon::id_from_key;
 use crate::{CommitResult, Project, SCOPE_CONFIG};
 
 const MAX_KEY: usize = 128;
-const MAX_VALUE: usize = 1024;
+/// A setting holds a choice or a small table (an orthography profile of a
+/// few thousand rows), never a document: every change writes it whole.
+pub const MAX_VALUE: usize = 64 * 1024;
 
 /// The entity id a setting key lives on.
 pub fn setting_id(key: &str) -> String {
@@ -31,6 +33,28 @@ impl Project {
         self.proj.field_str(&id, "value")
     }
 
+    /// Every live setting whose key starts with `prefix` and whose value is
+    /// not empty, as `(key, value)` sorted by key (a cleared setting reads
+    /// as absent).
+    pub fn settings_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
+        let mut out = Vec::new();
+        for id in self.proj.entities_of_kind("setting")? {
+            if self.proj.is_tombstoned(&id)? {
+                continue;
+            }
+            let key = self.proj.field_str(&id, "key")?.unwrap_or_default();
+            if !key.starts_with(prefix) {
+                continue;
+            }
+            let value = self.proj.field_str(&id, "value")?.unwrap_or_default();
+            if !value.is_empty() {
+                out.push((key, value));
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
     /// Set `key` to `value`: a person's choice, so it names every open
     /// version and settles a conflict on the setting.
     pub fn set_setting(&mut self, key: &str, value: &str) -> Result<CommitResult, String> {
@@ -38,7 +62,7 @@ impl Project {
             return Err(format!("{key:?} is not a setting key"));
         }
         if value.len() > MAX_VALUE {
-            return Err("a setting's value is at most 1 kB".into());
+            return Err(format!("a setting's value is at most {} KB", MAX_VALUE / 1024));
         }
         let id = setting_id(key);
         let exists = match self.proj.entity_kind(&id)?.as_deref() {
@@ -166,7 +190,22 @@ mod tests {
         let (ra, mut a) = open("prs_Ana");
         assert!(a.set_setting("", "x").is_err());
         assert!(a.set_setting("a b", "x").is_err());
-        assert!(a.set_setting("k", &"x".repeat(2000)).is_err());
+        assert!(a.set_setting("k", &"x".repeat(MAX_VALUE + 1)).is_err());
+        assert!(a.set_setting("k", &"x".repeat(2000)).is_ok(), "a small table fits");
         std::fs::remove_dir_all(ra).ok();
+    }
+
+    #[test]
+    fn settings_are_listed_by_prefix_and_a_cleared_one_drops_out() {
+        let (root, mut a) = open("prs_A");
+        a.set_setting("paradigm-template:case", "x").unwrap();
+        a.set_setting("paradigm-template:class", "y").unwrap();
+        a.set_setting("capability:asr", "z").unwrap();
+        let got = a.settings_with_prefix("paradigm-template:").unwrap();
+        assert_eq!(got, vec![("paradigm-template:case".into(), "x".into()), ("paradigm-template:class".into(), "y".into())]);
+        a.set_setting("paradigm-template:case", "").unwrap();
+        assert_eq!(a.settings_with_prefix("paradigm-template:").unwrap().len(), 1);
+        drop(a);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

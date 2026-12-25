@@ -25,16 +25,18 @@ pub enum Capability {
     PhoneTranscription,
     AcousticAnalysis,
     Segmentation,
+    Morphosyntax,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 3] = [Capability::PhoneTranscription, Capability::AcousticAnalysis, Capability::Segmentation];
+    pub const ALL: [Capability; 4] = [Capability::PhoneTranscription, Capability::AcousticAnalysis, Capability::Segmentation, Capability::Morphosyntax];
 
     pub fn id(self) -> &'static str {
         match self {
             Capability::PhoneTranscription => "phone-transcription",
             Capability::AcousticAnalysis => "acoustic-analysis",
             Capability::Segmentation => "segmentation",
+            Capability::Morphosyntax => "morphosyntax",
         }
     }
 
@@ -43,6 +45,7 @@ impl Capability {
             Capability::PhoneTranscription => "Phone transcription",
             Capability::AcousticAnalysis => "Acoustic analysis",
             Capability::Segmentation => "Segmentation",
+            Capability::Morphosyntax => "Tagging and parsing",
         }
     }
 
@@ -68,6 +71,27 @@ pub const PRAAT: &str = "praat";
 /// noise floor. Not a package and always ready; segmentation models can
 /// join it as packages later.
 pub const VOICE_ACTIVITY: &str = "voice-activity";
+
+/// Built-in pitch, intensity and formants (`voice_analysis`), as a provider
+/// id: for a computer without Praat. Always ready; Praat comes first when
+/// found, since it is the reference the built-in one follows.
+pub const VOICE_ANALYSIS: &str = "voice-analysis";
+
+/// UDPipe 1 on this computer, with a model the person chose: the person's
+/// own program, nothing leaves the computer.
+pub const UDPIPE: &str = "udpipe";
+
+/// UDPipe 2 at ÚFAL's LINDAT service: a web service, so never Automatic's
+/// pick (text would leave the computer without anyone choosing it), and a
+/// project must allow it before anything is sent (`morphosyntax::WEB_OK`).
+pub const UDPIPE_LINDAT: &str = "udpipe-lindat";
+
+/// spaCy in the person's own Python, with a pipeline they installed:
+/// nothing leaves the computer.
+pub const SPACY: &str = "spacy";
+/// Stanza in the person's own Python, with a language's models they
+/// downloaded: nothing leaves the computer.
+pub const STANZA: &str = "stanza";
 
 /// In catalogue order, which is Automatic's last tie-break. wav2vec2 stays
 /// first until ZIPA has been checked on real speech by hand: downloading
@@ -138,8 +162,9 @@ pub fn project_pin(project: &wugs_core::Project, cap: Capability) -> Result<Opti
 pub fn known(cap: Capability) -> Vec<String> {
     let mut ids: Vec<String> = catalogue().iter().filter(|m| m.model.capability == cap.id()).map(|m| m.id.clone()).collect();
     match cap {
-        Capability::AcousticAnalysis => ids.push(PRAAT.into()),
+        Capability::AcousticAnalysis => ids.extend([PRAAT.to_string(), VOICE_ANALYSIS.to_string()]),
         Capability::Segmentation => ids.push(VOICE_ACTIVITY.into()),
+        Capability::Morphosyntax => ids.extend([UDPIPE.to_string(), SPACY.to_string(), STANZA.to_string(), UDPIPE_LINDAT.to_string()]),
         Capability::PhoneTranscription => {}
     }
     ids
@@ -153,7 +178,7 @@ pub fn known(cap: Capability) -> Vec<String> {
 pub struct ProviderRow {
     pub id: String,
     pub name: String,
-    /// "model", "program" or "built-in".
+    /// "model", "program", "built-in" or "web service".
     pub kind: &'static str,
     /// Ready to run here now.
     pub ready: bool,
@@ -170,6 +195,13 @@ pub struct Here {
     /// Praat's path, or why there is none (looked up only for acoustic
     /// analysis: it runs `praat --version`).
     pub praat: Result<PathBuf, String>,
+    /// UDPipe and its model, or why not (looked up only for morphosyntax).
+    pub udpipe: Result<crate::morphosyntax::Local, String>,
+    /// spaCy and its pipeline, or why not (looked up only for morphosyntax;
+    /// Python is not run, so a missing spaCy shows when the pipeline is chosen or run).
+    pub spacy: Result<crate::morphosyntax::Spacy, String>,
+    /// Stanza and its language, or why not (looked up the same way).
+    pub stanza: Result<crate::morphosyntax::Spacy, String>,
 }
 
 impl Here {
@@ -177,6 +209,9 @@ impl Here {
         Here {
             installed: catalogue().iter().filter(|m| m.model.capability == cap.id() && crate::assist::installed(app_data, m).is_some()).map(|m| m.id.clone()).collect(),
             praat: if cap == Capability::AcousticAnalysis { crate::praat::praat(app_data) } else { Err("not needed".into()) },
+            udpipe: if cap == Capability::Morphosyntax { crate::morphosyntax::local(app_data) } else { Err("not needed".into()) },
+            spacy: if cap == Capability::Morphosyntax { crate::morphosyntax::spacy(app_data) } else { Err("not needed".into()) },
+            stanza: if cap == Capability::Morphosyntax { crate::morphosyntax::py_tagger(app_data, crate::morphosyntax::PyTool::Stanza) } else { Err("not needed".into()) },
         }
     }
 }
@@ -204,6 +239,14 @@ pub fn options(cap: Capability, here: &Here) -> Vec<ProviderRow> {
             Err(e) => (false, e.clone()),
         };
         out.push(ProviderRow { id: PRAAT.into(), name: "Praat".into(), kind: "program", ready, note, score: None });
+        out.push(ProviderRow {
+            id: VOICE_ANALYSIS.into(),
+            name: "Acoustic analysis (built in)".into(),
+            kind: "built-in",
+            ready: true,
+            note: "Built in: pitch, intensity and formants by Praat's methods, offline.".into(),
+            score: None,
+        });
     }
     if cap == Capability::Segmentation {
         out.push(ProviderRow {
@@ -215,6 +258,31 @@ pub fn options(cap: Capability, here: &Here) -> Vec<ProviderRow> {
             score: None,
         });
     }
+    if cap == Capability::Morphosyntax {
+        let (ready, note) = match &here.udpipe {
+            Ok(l) => (true, format!("Runs here with {}; nothing leaves this computer.", l.model.file_name().and_then(|n| n.to_str()).unwrap_or("its model"))),
+            Err(e) => (false, e.clone()),
+        };
+        out.push(ProviderRow { id: UDPIPE.into(), name: "UDPipe on this computer".into(), kind: "program", ready, note, score: None });
+        let (ready, note) = match &here.spacy {
+            Ok(sp) => (true, format!("Runs here with the {} pipeline; nothing leaves this computer.", sp.pipeline)),
+            Err(e) => (false, e.clone()),
+        };
+        out.push(ProviderRow { id: SPACY.into(), name: "spaCy on this computer".into(), kind: "program", ready, note, score: None });
+        let (ready, note) = match &here.stanza {
+            Ok(st) => (true, format!("Runs here with Stanza's «{}» models; nothing leaves this computer.", st.pipeline)),
+            Err(e) => (false, e.clone()),
+        };
+        out.push(ProviderRow { id: STANZA.into(), name: "Stanza on this computer".into(), kind: "program", ready, note, score: None });
+        out.push(ProviderRow {
+            id: UDPIPE_LINDAT.into(),
+            name: "UDPipe 2 (LINDAT web service)".into(),
+            kind: "web service",
+            ready: true,
+            note: "Sends the text to ÚFAL in Prague, who may keep it; models are CC BY-NC-SA. Each project must allow it, and texts that are not open are never sent.".into(),
+            score: None,
+        });
+    }
     out
 }
 
@@ -222,7 +290,8 @@ pub fn options(cap: Capability, here: &Here) -> Vec<ProviderRow> {
 /// unscored ones (until the evaluation harness scores the catalogue, an
 /// unscored model is still better than none), then catalogue order.
 fn automatic(options: &[ProviderRow]) -> Option<&ProviderRow> {
-    options.iter().filter(|o| o.ready).min_by(|a, b| match (a.score, b.score) {
+    // A web service is used only when someone chose it.
+    options.iter().filter(|o| o.ready && o.kind != "web service").min_by(|a, b| match (a.score, b.score) {
         (Some(x), Some(y)) => x.total_cmp(&y),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
@@ -236,6 +305,11 @@ pub enum Provider {
     Model(&'static Manifest),
     Praat(PathBuf),
     VoiceActivity,
+    VoiceAnalysis,
+    Udpipe(crate::morphosyntax::Local),
+    UdpipeLindat,
+    /// spaCy or Stanza: which one is the value's `tool`.
+    Python(crate::morphosyntax::Spacy),
 }
 
 impl Provider {
@@ -244,6 +318,10 @@ impl Provider {
             Provider::Model(m) => &m.id,
             Provider::Praat(_) => PRAAT,
             Provider::VoiceActivity => VOICE_ACTIVITY,
+            Provider::VoiceAnalysis => VOICE_ANALYSIS,
+            Provider::Udpipe(_) => UDPIPE,
+            Provider::UdpipeLindat => UDPIPE_LINDAT,
+            Provider::Python(t) => t.tool.id(),
         }
     }
 }
@@ -266,6 +344,7 @@ pub fn effective(cap: Capability, pin: Option<&str>, machine: &Choice, options: 
                 match o.kind {
                     "model" => "(a model)",
                     "program" => "(a program)",
+                    "web service" => "(a web service)",
                     _ => "(built in)",
                 },
                 cap.title().to_lowercase(),
@@ -281,6 +360,11 @@ pub fn effective(cap: Capability, pin: Option<&str>, machine: &Choice, options: 
             Capability::PhoneTranscription => "No phone transcription model is downloaded yet; Speech assist lists the ones you can download.".to_string(),
             Capability::AcousticAnalysis => options.iter().find(|o| o.id == PRAAT).map(|o| o.note.clone()).unwrap_or_else(|| "Nothing on this computer can analyse audio.".into()),
             Capability::Segmentation => "Nothing here can segment a recording.".to_string(),
+            Capability::Morphosyntax => options
+                .iter()
+                .find(|o| o.id == UDPIPE)
+                .map(|o| format!("{} Or set up spaCy or Stanza, or choose the UDPipe 2 web service.", o.note))
+                .unwrap_or_else(|| "Nothing on this computer can tag and parse.".into()),
         }),
     }
 }
@@ -294,6 +378,21 @@ pub fn resolve(cap: Capability, pin: Option<&str>, app_data: &Path) -> Result<Pr
     }
     if id == VOICE_ACTIVITY {
         return Ok(Provider::VoiceActivity);
+    }
+    if id == VOICE_ANALYSIS {
+        return Ok(Provider::VoiceAnalysis);
+    }
+    if id == UDPIPE {
+        return here.udpipe.map(Provider::Udpipe);
+    }
+    if id == UDPIPE_LINDAT {
+        return Ok(Provider::UdpipeLindat);
+    }
+    if id == SPACY {
+        return here.spacy.map(Provider::Python);
+    }
+    if id == STANZA {
+        return here.stanza.map(Provider::Python);
     }
     manifest(&id).map(Provider::Model).ok_or_else(|| format!("no package {id:?}"))
 }
@@ -338,6 +437,11 @@ pub fn provider_name(id: &str) -> String {
         "" => "not pinned".into(),
         PRAAT => "Praat".into(),
         VOICE_ACTIVITY => "Voice activity (built in)".into(),
+        VOICE_ANALYSIS => "Acoustic analysis (built in)".into(),
+        UDPIPE => "UDPipe on this computer".into(),
+        UDPIPE_LINDAT => "UDPipe 2 (LINDAT web service)".into(),
+        SPACY => "spaCy on this computer".into(),
+        STANZA => "Stanza on this computer".into(),
         "automatic" => "Automatic".into(),
         _ => manifest(id).map(|m| m.name.clone()).unwrap_or_else(|| id.to_string()),
     }
@@ -386,7 +490,7 @@ mod tests {
     fn providers_are_known_only_for_their_own_capability() {
         assert!(known(Capability::PhoneTranscription).contains(&"wav2vec2-espeak".to_string()));
         assert!(!known(Capability::PhoneTranscription).contains(&PRAAT.to_string()));
-        assert_eq!(known(Capability::AcousticAnalysis), [PRAAT]);
+        assert_eq!(known(Capability::AcousticAnalysis), [PRAAT, VOICE_ANALYSIS]);
         assert_eq!(known(Capability::Segmentation), [VOICE_ACTIVITY]);
         assert!(!known(Capability::PhoneTranscription).contains(&VOICE_ACTIVITY.to_string()));
     }
@@ -417,13 +521,42 @@ mod tests {
     }
 
     #[test]
-    fn praat_powers_acoustic_analysis_only_when_found() {
-        let here = Here { installed: vec![], praat: Err("Praat was not found.".into()) };
+    fn praat_powers_acoustic_analysis_when_found_and_the_built_in_one_otherwise() {
+        let here = Here { installed: vec![], praat: Err("Praat was not found.".into()), udpipe: Err("not needed".into()), spacy: Err("not needed".into()), stanza: Err("not needed".into()) };
         let os = options(Capability::AcousticAnalysis, &here);
-        assert_eq!(os.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), [PRAAT]);
-        assert_eq!(effective(Capability::AcousticAnalysis, None, &Choice::Automatic, &os).unwrap_err(), "Praat was not found.");
-        let here = Here { installed: vec![], praat: Ok(PathBuf::from("/usr/bin/praat")) };
+        assert_eq!(os.iter().map(|o| (o.id.as_str(), o.ready)).collect::<Vec<_>>(), [(PRAAT, false), (VOICE_ANALYSIS, true)]);
+        assert_eq!(effective(Capability::AcousticAnalysis, None, &Choice::Automatic, &os).unwrap(), VOICE_ANALYSIS);
+        let err = effective(Capability::AcousticAnalysis, None, &Choice::Pick(PRAAT.into()), &os).unwrap_err();
+        assert!(err.contains("Praat was not found."), "{err}");
+        let here = Here { installed: vec![], praat: Ok(PathBuf::from("/usr/bin/praat")), udpipe: Err("not needed".into()), spacy: Err("not needed".into()), stanza: Err("not needed".into()) };
         assert_eq!(effective(Capability::AcousticAnalysis, None, &Choice::Automatic, &options(Capability::AcousticAnalysis, &here)).unwrap(), PRAAT);
         assert!(options(Capability::PhoneTranscription, &here).iter().all(|o| o.kind == "model"));
+    }
+
+    #[test]
+    fn the_web_tagger_runs_only_when_chosen() {
+        let missing = Here { installed: vec![], praat: Err("not needed".into()), udpipe: Err("UDPipe is not installed.".into()), spacy: Err("Python is not installed.".into()), stanza: Err("Python is not installed.".into()) };
+        let os = options(Capability::Morphosyntax, &missing);
+        assert_eq!(os.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), [UDPIPE, SPACY, STANZA, UDPIPE_LINDAT]);
+        let auto = effective(Capability::Morphosyntax, None, &Choice::Automatic, &os).unwrap_err();
+        assert!(auto.starts_with("UDPipe is not installed.") && auto.contains("web service"), "Automatic never sends text away: {auto}");
+        assert_eq!(effective(Capability::Morphosyntax, None, &Choice::Pick(UDPIPE_LINDAT.into()), &os).unwrap(), UDPIPE_LINDAT);
+        let here = Here { installed: vec![], praat: Err("not needed".into()), udpipe: Ok(crate::morphosyntax::Local { program: "/usr/bin/udpipe".into(), model: "/m/english.udpipe".into() }), spacy: Err("not needed".into()), stanza: Err("not needed".into()) };
+        assert_eq!(effective(Capability::Morphosyntax, None, &Choice::Automatic, &options(Capability::Morphosyntax, &here)).unwrap(), UDPIPE);
+        assert!(known(Capability::Morphosyntax).contains(&UDPIPE_LINDAT.to_string()));
+        // spaCy is Automatic's pick when UDPipe is not set up, and UDPipe stays first when both are.
+        let sp = crate::morphosyntax::Spacy { tool: crate::morphosyntax::PyTool::Spacy, python: "/usr/bin/python3".into(), pipeline: "en_core_web_sm".into() };
+        let only_spacy = Here { installed: vec![], praat: Err("not needed".into()), udpipe: Err("UDPipe is not installed.".into()), spacy: Ok(sp.clone()), stanza: Err("not needed".into()) };
+        assert_eq!(effective(Capability::Morphosyntax, None, &Choice::Automatic, &options(Capability::Morphosyntax, &only_spacy)).unwrap(), SPACY);
+        let both = Here { spacy: Ok(sp), ..here };
+        assert_eq!(effective(Capability::Morphosyntax, None, &Choice::Automatic, &options(Capability::Morphosyntax, &both)).unwrap(), UDPIPE);
+        assert!(known(Capability::Morphosyntax).contains(&SPACY.to_string()));
+        assert_eq!(provider_name(SPACY), "spaCy on this computer");
+        // Stanza alone is Automatic's pick too, and is listed after spaCy.
+        let st = crate::morphosyntax::Spacy { tool: crate::morphosyntax::PyTool::Stanza, python: "/usr/bin/python3".into(), pipeline: "de".into() };
+        let only_stanza = Here { installed: vec![], praat: Err("not needed".into()), udpipe: Err("UDPipe is not installed.".into()), spacy: Err("not set up".into()), stanza: Ok(st) };
+        assert_eq!(effective(Capability::Morphosyntax, None, &Choice::Automatic, &options(Capability::Morphosyntax, &only_stanza)).unwrap(), STANZA);
+        assert!(known(Capability::Morphosyntax).contains(&STANZA.to_string()));
+        assert_eq!(provider_name(STANZA), "Stanza on this computer");
     }
 }

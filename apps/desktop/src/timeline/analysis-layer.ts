@@ -1,11 +1,11 @@
-// Praat's pitch, intensity and formants drawn over the waveform band
+// Pitch, intensity and formants (Praat's, or wugs's own pitch and intensity) drawn over the waveform band
 // (roadmap item 46). Asks the backend for the 10 s chunks the view needs,
 // once each, and draws what has arrived; nothing is fetched while every kind
 // is off. Display rules are in ../praat/analysis.ts.
 import { token } from "../theme/tokens";
 import { THEME_EVENT } from "../theme/theme";
 import { errorText, acousticAnalysis } from "../api";
-import { chunksFor, frameMs, RANGES, yFor, type Chunk, type Kind } from "../praat/analysis";
+import { chunksFor, frameMs, rangesFor, readAt, readingText, yFor, type Chunk, type Kind, type Voice } from "../praat/analysis";
 import type { Viewport } from "./viewport";
 
 /** About ten minutes of analysis kept in memory. */
@@ -42,6 +42,23 @@ export class AnalysisLayer {
   /** Bumped on every source change, so a late answer for the old one is dropped. */
   private generation = 0;
   private width = 0;
+  private voiceId: string | null = null;
+  private ranges = rangesFor(null);
+
+  /** The recording's voice: a change drops what was analysed with the old one. */
+  setVoice(voice: Voice): void {
+    this.ranges = rangesFor(voice);
+    if (voice.id === this.voiceId) return;
+    const first = this.voiceId === null;
+    this.voiceId = voice.id;
+    if (first) return;
+    this.chunks.clear();
+    this.inflight = false;
+    this.problem = null;
+    this.generation++;
+    clearTimeout(this.timer);
+    this.pendingKey = "";
+  }
 
   setSource(source: string | null): void {
     if (source === this.source) return;
@@ -76,7 +93,7 @@ export class AnalysisLayer {
     const key = missing.join(",");
     if (key === this.pendingKey) return;
     this.pendingKey = key;
-    // Wait for scrolling to settle before running Praat.
+    // Wait for scrolling to settle before analysing.
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.pendingKey = "";
@@ -107,16 +124,16 @@ export class AnalysisLayer {
   }
 
   /** Draw into the band from `top` to `top + height`. */
-  draw(ctx: CanvasRenderingContext2D, v: Viewport, top: number, height: number): void {
+  draw(ctx: CanvasRenderingContext2D, v: Viewport, top: number, height: number, hoverMs: number | null = null): void {
     if (this.problem !== null) {
-      this.note(ctx, v, top, `Praat analysis failed: ${this.problem}`);
+      this.note(ctx, v, top, `Analysis failed: ${this.problem}`);
       return;
     }
     if (this.on.size === 0 || this.source === null) return;
     const endMs = v.t0Ms + (v.widthPx / v.pxPerSec) * 1000;
     const wanted = chunksFor(v.t0Ms, endMs, v.durationMs);
     if (wanted === null) {
-      this.note(ctx, v, top, "Zoom in to a minute or less to see Praat's analysis.");
+      this.note(ctx, v, top, "Zoom in to a minute or less to see the analysis.");
       return;
     }
     this.width = v.widthPx;
@@ -134,7 +151,30 @@ export class AnalysisLayer {
       if (this.on.has("pitch")) this.dots(ctx, c, c.pitch, "pitch", xOf, top, height, 2);
     }
     this.legend(ctx, v, top, height);
-    if (waiting) this.note(ctx, v, top, "Praat is analysing…");
+    if (waiting) this.note(ctx, v, top, "Analysing…");
+    if (hoverMs !== null) this.readout(ctx, v, top, height, hoverMs);
+  }
+
+  /** Praat's cursor readout: a hairline at the pointer and the values there. */
+  private readout(ctx: CanvasRenderingContext2D, v: Viewport, top: number, height: number, ms: number): void {
+    const r = readAt(this.chunks.values(), ms);
+    if (r === null) return;
+    const x = ((ms - v.t0Ms) * v.pxPerSec) / 1000;
+    ctx.strokeStyle = colors().muted;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(Math.round(x) + 0.5, top);
+    ctx.lineTo(Math.round(x) + 0.5, top + height);
+    ctx.stroke();
+    const text = readingText(r, this.on);
+    ctx.font = "11px system-ui";
+    const w = ctx.measureText(text).width + 8;
+    // Beside the pointer, on whichever side has room.
+    const left = x + 8 + w > v.widthPx ? x - 8 - w : x + 8;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+    ctx.fillRect(left, top + height - 20, w, 16);
+    ctx.fillStyle = colors().muted;
+    ctx.fillText(text, left + 4, top + height - 8);
   }
 
   private dots(ctx: CanvasRenderingContext2D, c: Chunk, values: (number | null)[], kind: Kind, xOf: (ms: number) => number, top: number, height: number, r: number): void {
@@ -148,7 +188,7 @@ export class AnalysisLayer {
       if (x < -r || x > this.width + r) continue;
       const col = Math.round(x);
       if (col === lastCol) continue;
-      const y = yFor(kind, val, top, height);
+      const y = yFor(kind, val, top, height, this.ranges);
       if (y === null) continue;
       lastCol = col;
       ctx.fillRect(x - r / 2, y - r / 2, r, r);
@@ -162,7 +202,7 @@ export class AnalysisLayer {
     let pen = false;
     for (let i = 0; i < values.length; i++) {
       const val = values[i];
-      const y = val === null || val === undefined ? null : yFor(kind, Math.min(Math.max(val, RANGES[kind].lo), RANGES[kind].hi), top, height);
+      const y = val === null || val === undefined ? null : yFor(kind, Math.min(Math.max(val, this.ranges[kind].lo), this.ranges[kind].hi), top, height, this.ranges);
       if (y === null) {
         pen = false;
         continue;
@@ -185,7 +225,7 @@ export class AnalysisLayer {
     let row = 0;
     for (const kind of ["pitch", "intensity", "formants"] as Kind[]) {
       if (!this.on.has(kind)) continue;
-      const { lo, hi, unit } = RANGES[kind];
+      const { lo, hi, unit } = this.ranges[kind];
       ctx.fillStyle = color(kind);
       ctx.fillText(`${hi} ${unit}`, v.widthPx - 4, top + 10 + row * 11);
       ctx.fillText(`${lo} ${unit}`, v.widthPx - 4, top + height - 3 - row * 11);

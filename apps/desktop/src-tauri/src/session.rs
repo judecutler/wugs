@@ -63,12 +63,22 @@ fn lock_folder(path: &str) -> Result<File, String> {
         .write(true)
         .open(&lock_path)
         .map_err(|e| format!("open {}: {e}", lock_path.display()))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(format!(
-            "{path} is open in another wugs window or process; close it there first (two open copies would fork this device's history)"
-        )),
-        Err(TryLockError::Error(e)) => Err(format!("lock {}: {e}", lock_path.display())),
+    // A lock just released can still be held for a moment by a child process
+    // forked before it was released and not yet exec'd (its copy of the
+    // descriptor keeps a flock alive on macOS), so a busy lock is tried again
+    // for up to a second before it counts as another window's.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(TryLockError::WouldBlock) => {
+                return Err(format!(
+                    "{path} is open in another wugs window or process; close it there first (two open copies would fork this device's history)"
+                ))
+            }
+            Err(TryLockError::Error(e)) => return Err(format!("lock {}: {e}", lock_path.display())),
+        }
     }
 }
 
@@ -131,6 +141,8 @@ pub struct TierRow {
     /// FlexText's free-translation tier reads as `translation`.
     pub role: Option<String>,
     pub language: Option<String>,
+    /// The person (People panel) who speaks on it, when someone said so.
+    pub speaker: Option<String>,
     /// The tier a symbolic tier depends on (a paired translation track's sentences).
     pub parent: Option<String>,
     /// The session's utterance tier: where segments go when no tier is named.
@@ -333,11 +345,7 @@ pub fn list_texts(session: &mut Session) -> Result<Vec<TextRow>, String> {
 /// the blob store; a cleared link (null), a deleted source or one without
 /// media is none.
 fn linked_recording(p: &Project, text: &str) -> Result<Option<String>, String> {
-    let Some(src) = p.proj.field_str(text, "source")? else { return Ok(None) };
-    if p.proj.entity_kind(&src)?.as_deref() != Some("source") || p.proj.is_tombstoned(&src)? {
-        return Ok(None);
-    }
-    Ok(audio_blob(p, &src).ok().map(|_| src))
+    Ok(p.text_recording(text)?.map(|(src, _)| src))
 }
 
 /// Remember (or forget) which recording a text was transcribed from. Writes
@@ -402,7 +410,8 @@ pub fn get_text(session: &mut Session, text_id: &str) -> Result<TextDetail, Stri
             name: p.proj.field_str(&id, "name")?.unwrap_or_else(|| id.clone()),
             kind: p.proj.field_str(&id, "kind")?,
             role: tier_role(p, &id)?,
-            language: p.proj.field_str(&id, "language")?,
+            language: p.proj.field_text(&id, "language")?,
+            speaker: p.proj.field_text(&id, "speaker")?,
             parent: p.proj.field_str(&id, "parent")?.filter(|v| !v.is_empty()),
             utterance: p.proj.field_str(&id, "origin")?.as_deref() == Some(UTTERANCE_ORIGIN),
             id,
@@ -474,6 +483,16 @@ pub(crate) fn tier_role(p: &Project, tier: &str) -> Result<Option<String>, Strin
 /// name (case ignored) and makes it when missing, so `Translation (English)`
 /// and `Translation (Spanish)` columns keep their own tracks; with no name
 /// the first by id is used, made as "translation" when there is none.
+/// The first translation track paired with `sentences`, if there is one.
+pub(crate) fn existing_translation_track(p: &Project, sentences: &str) -> Result<Option<String>, String> {
+    for t in p.proj.entities_of_kind("tier")? {
+        if p.proj.field_str(&t, "kind")?.as_deref() == Some("symbolic-association") && p.proj.field_str(&t, "parent")?.as_deref() == Some(sentences) && tier_role(p, &t)?.as_deref() == Some("translation") {
+            return Ok(Some(t));
+        }
+    }
+    Ok(None)
+}
+
 pub(crate) fn translation_track(p: &mut Project, sentences: &str, named: Option<&str>) -> Result<String, String> {
     for t in p.proj.entities_of_kind("tier")? {
         let paired = p.proj.field_str(&t, "kind")?.as_deref() == Some("symbolic-association") && p.proj.field_str(&t, "parent")?.as_deref() == Some(sentences);
@@ -615,7 +634,7 @@ pub fn add_tier(session: &mut Session, template: &str, name: Option<&str>) -> Re
     let name = name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(template);
     let p = project(session)?;
     let (id, _) = p.add_tier(name, "time-aligned", *role, None)?;
-    Ok(TierRow { id, name: name.to_string(), kind: Some("time-aligned".to_string()), role: role.map(str::to_string), language: None, parent: None, utterance: false })
+    Ok(TierRow { id, name: name.to_string(), kind: Some("time-aligned".to_string()), role: role.map(str::to_string), language: None, speaker: None, parent: None, utterance: false })
 }
 
 /// One past the largest existing pos, so a new segment sorts last even when
@@ -636,6 +655,16 @@ pub(crate) fn next_pos_index(p: &Project, text_id: &str) -> Result<usize, String
 }
 
 /// The project's utterance tier if it exists, writing nothing.
+/// Who speaks on a track (`Project::set_tier_speaker`); None clears it.
+pub fn set_tier_speaker(session: &mut Session, tier: &str, person: Option<&str>) -> Result<(), String> {
+    project(session)?.set_tier_speaker(tier, person).map(|_| ())
+}
+
+/// Rename a track and set its language (`Project::set_tier_details`).
+pub fn set_tier(session: &mut Session, tier: &str, name: &str, language: &str) -> Result<(), String> {
+    project(session)?.set_tier_details(tier, name, language).map(|_| ())
+}
+
 pub(crate) fn find_utterance_tier(p: &Project) -> Result<Option<String>, String> {
     for id in p.proj.entities_of_kind("tier")? {
         if p.proj.field_str(&id, "origin")?.as_deref() == Some(UTTERANCE_ORIGIN) {
@@ -691,6 +720,14 @@ pub struct SourceRow {
     /// `None` means unset, which is open (DECISIONS 2026-11-08).
     pub access: Option<String>,
     pub has_media: bool,
+    /// Date, place, recorded by… (`Project::source_details`), sorted by key.
+    pub details: Vec<(String, String)>,
+}
+
+/// Set (or clear) one of a recording's details; the sources as listed after.
+pub fn set_source_detail(session: &mut Session, source: &str, key: &str, value: &str) -> Result<Vec<SourceRow>, String> {
+    project(session)?.set_source_detail(source, key, value)?;
+    list_sources(session)
 }
 
 pub fn list_sources(session: &mut Session) -> Result<Vec<SourceRow>, String> {
@@ -698,6 +735,7 @@ pub fn list_sources(session: &mut Session) -> Result<Vec<SourceRow>, String> {
     let mut rows = Vec::new();
     for id in p.proj.entities_of_kind("source")? {
         rows.push(SourceRow {
+            details: p.source_details(&id)?,
             label: p.proj.field_str(&id, "label")?.unwrap_or_default(),
             kind: p.proj.field_str(&id, "kind")?,
             access: p.proj.field_str(&id, "access")?,
@@ -829,6 +867,10 @@ fn import_wav(open: &mut OpenProject, file: &Path, label: &str) -> Result<Source
     t.set("source", &source, &source, "duration", Value::Num(duration_ms(&info)))?;
     t.commit()?;
     p.add_media_track(&source, &blob, "audio", &label, 0)?;
+    // What the recorder wrote into the file (date, time, equipment, description) as the recording's details.
+    for (key, value) in crate::wav_info::read(file) {
+        p.set_source_detail(&source, &key, &value)?;
+    }
 
     remember_peaks(open, hex, Rc::new(peaks));
     let p = &open.project;
@@ -837,6 +879,7 @@ fn import_wav(open: &mut OpenProject, file: &Path, label: &str) -> Result<Source
         kind: p.proj.field_str(&source, "kind")?,
         access: p.proj.field_str(&source, "access")?,
         has_media: true,
+        details: p.source_details(&source)?,
         id: source,
     })
 }
@@ -844,21 +887,7 @@ fn import_wav(open: &mut OpenProject, file: &Path, label: &str) -> Result<Source
 /// The audio blob behind a source: its first audio track's blob (lowest
 /// track id, so every device picks the same one), else the source's own.
 pub(crate) fn audio_blob(p: &Project, source_id: &str) -> Result<String, String> {
-    if p.proj.entity_kind(source_id)?.as_deref() != Some("source") || p.proj.is_tombstoned(source_id)? {
-        return Err(format!("no source {source_id}"));
-    }
-    let mut tracks = p.proj.children_by_ref("source", source_id, "media-track")?;
-    tracks.sort();
-    for track in tracks {
-        if p.proj.field_str(&track, "kind")?.as_deref() == Some("audio") {
-            if let Some(blob) = p.proj.field_str(&track, "blob")? {
-                return Ok(blob);
-            }
-        }
-    }
-    p.proj
-        .field_str(source_id, "blob")?
-        .ok_or_else(|| "this source has no audio file attached".to_string())
+    p.audio_blob(source_id)
 }
 
 /// The pyramid for a source's audio, from the session cache, the `.wpk`
@@ -973,8 +1002,8 @@ impl SearchScope {
     fn kinds(self) -> &'static [&'static str] {
         match self {
             SearchScope::All => &[],
-            SearchScope::Texts => &["text", "segment"],
-            SearchScope::Lexicon => &["lexeme", "sense"],
+            SearchScope::Texts => &["text", "segment", "annotation"],
+            SearchScope::Lexicon => &["lexeme", "sense", "example"],
         }
     }
 }
@@ -982,7 +1011,31 @@ impl SearchScope {
 pub fn search(session: &mut Session, query: &str, scope: SearchScope) -> Result<Vec<SearchRow>, String> {
     let p = project(session)?;
     let mut rows = Vec::new();
-    for hit in p.proj.search(query, scope.kinds(), SEARCH_LIMIT)? {
+    for mut hit in p.proj.search(query, scope.kinds(), SEARCH_LIMIT)? {
+        // A note on a sentence is found as that sentence, its field `note`;
+        // a grammar topic it is filed under, its field `topic`.
+        if hit.kind == "annotation" {
+            let kind = p.proj.field_str(&hit.target, "kind")?.unwrap_or_default();
+            match p.proj.field_str(&hit.target, "target")? {
+                Some(seg) if (kind == "note" || kind == wugs_core::topics::TOPIC_KIND) && p.proj.entity_kind(&seg)?.as_deref() == Some("segment") && !p.proj.is_tombstoned(&seg)? => {
+                    hit.target = seg;
+                    hit.kind = "segment".into();
+                    hit.field = kind;
+                }
+                _ => continue,
+            }
+        }
+        // An example sentence is found as its sense, its field `example`.
+        if hit.kind == "example" {
+            match p.proj.field_str(&hit.target, "sense")? {
+                Some(sense) if p.proj.entity_kind(&sense)?.as_deref() == Some("sense") && !p.proj.is_tombstoned(&sense)? => {
+                    hit.target = sense;
+                    hit.kind = "sense".into();
+                    hit.field = if hit.field == "translation" { "example translation".into() } else { "example".into() };
+                }
+                _ => continue,
+            }
+        }
         // A sense whose entry was deleted (say, on another device while this
         // one added the sense) is not part of the lexicon any more.
         if hit.kind == "sense" {

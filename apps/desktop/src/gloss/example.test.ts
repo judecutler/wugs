@@ -69,6 +69,11 @@ test("a gloss with a space stays one LaTeX column; infix brackets print as < and
   const g = asGb4e(ex2);
   assert.match(g, /\\gll l\\textless\{\}um\\textgreater\{\}abas na\\\\/);
   assert.match(g, /\{go out\\textless\{\}\\textsc\{av\}\\textgreater\{\}\} already\\\\/);
+  // ExPex drops a lone group's braces and the space inside one, so its spaces are `\ `.
+  assert.match(asExpex(ex2), /\\glb \{go\\ out\\textless/);
+  const lone: Example = { number: 1, translation: null, words: [{ form: "a b", morphs: [{ surface: "a b", type: "root", gloss: "go out" }] }] };
+  assert.match(asExpex(lone), /\\gla \{a\\ b\}\/\/\n\\glb \{go\\ out\}\/\//);
+  assert.match(asGb4e(lone), /\\gll \{a b\}\\\\\n     \{go out\}\\\\/);
   // No translation: no empty quotes.
   assert.doesNotMatch(g, /\\glt/);
   assert.doesNotMatch(asExpex(ex2), /\\glft/);
@@ -78,4 +83,25 @@ test("the root around an infix is glossed once", () => {
   const w = { form: "sumulat", morphs: [{ surface: "s", type: "root", gloss: "write" }, { surface: "um", type: "infix", gloss: "AV" }, { surface: "ulat", type: "root", gloss: "write" }] };
   assert.deepEqual(wordLines(w), { morphs: "s<um>ulat", glosses: "write<AV>" });
   assert.equal(wordLines({ ...w, morphs: [w.morphs[0]!, w.morphs[1]!, { ...w.morphs[2]!, gloss: null }] }).glosses, "write<AV>");
+});
+
+test("several examples go on the clipboard one after another", async () => {
+  const { clipboardForAll } = await import("./example.ts");
+  const ex = (n: number, gloss: string) => ({ number: n, translation: `t${n}`, words: [{ form: "kesi", morphs: [{ surface: "kesi", type: "root", gloss }] }] });
+  const both = clipboardForAll([ex(1, "three"), ex(2, "three")], "text");
+  assert.equal(both.html, null);
+  assert.equal(both.text.split("\n\n").length, 2);
+  assert.match(both.text, /^\(1\)/);
+  const word = clipboardForAll([ex(1, "three"), ex(2, "three")], "word");
+  assert.equal((word.html ?? "").match(/<table/g)?.length, 2);
+});
+
+test("an example can name its source after the translation", async () => {
+  const { asText, asGb4e, asExpex, asHtml } = await import("./example.ts");
+  const ex = { number: 2, translation: "I count one.", source: "Heole 2010: 12", words: [{ form: "nikani", morphs: [{ surface: "ni", type: "prefix", gloss: "1SG" }, { surface: "kani", type: "root", gloss: "count" }] }] };
+  assert.match(asText(ex), /‘I count one\.’ \(Heole 2010: 12\)$/);
+  assert.match(asGb4e(ex), /\\glt `I count one\.' \(Heole 2010: 12\)/);
+  assert.match(asExpex(ex), /\\glft `I count one\.' \(Heole 2010: 12\)\/\//);
+  assert.match(asHtml(ex), /‘I count one\.’ \(Heole 2010: 12\)/);
+  assert.match(asText({ ...ex, translation: null }), /\(Heole 2010: 12\)$/, "a source with no translation still shows");
 });

@@ -19,7 +19,7 @@ export function dragAction(drag: { files: boolean; dock: boolean; editable: bool
 }
 
 const RECORDINGS = new Set(["wav", "wave", "m4a", "mp4", "aac", "mp3", "flac", "ogg", "oga", "aif", "aiff", "aifc"]);
-const FILES = new Set(["eaf", "flextext", "lift", "textgrid", "db", "sfm", "lex", "txt", "csv", "tsv", "tab"]);
+const FILES = new Set(["eaf", "flextext", "lift", "textgrid", "db", "sfm", "lex", "conllu", "conll", "xml", "tei", "txt", "csv", "tsv", "tab", "xlsx", "xls", "xlsm", "ods", "srt", "vtt", "cha", "exb"]);
 
 /** Pieces of this size keep memory flat for a two-hour WAV and the progress moving. */
 export const CHUNK_BYTES = 8 * 1024 * 1024;
@@ -84,8 +84,49 @@ export function outcomeLines(name: string, outcome: Outcome): string[] {
   }
 }
 
+/** One file of several imported at once: its format, or why it was not. */
+export type BatchResult = { name: string; format: string | null; error: string | null };
+
+/** The report for several files imported at once: how many of each format,
+ * then each that failed (the first five, then how many more). */
+export function batchLines(results: readonly BatchResult[]): string[] {
+  const ok = results.filter((r) => r.error === null);
+  const byFormat = new Map<string, number>();
+  for (const r of ok) byFormat.set(r.format ?? "file", (byFormat.get(r.format ?? "file") ?? 0) + 1);
+  const formats = [...byFormat].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([f, n]) => `${n} ${f}`);
+  const lines = [`Imported ${ok.length} of ${plural(results.length, "file", "files")}${formats.length > 0 ? `: ${formats.join(", ")}` : ""}.`];
+  const failed = results.filter((r) => r.error !== null);
+  for (const r of failed.slice(0, 5)) lines.push(`«${r.name}» was not imported: ${r.error}`);
+  if (failed.length > 5) lines.push(`${plural(failed.length - 5, "more file was", "more files were")} not imported.`);
+  return lines;
+}
+
 export const projectChangedReason = "another project was opened after it was dropped.";
 export const projectClosedReason = "the project it was dropped into is no longer open.";
 
 export const unsupportedReason =
-  "wugs imports recordings (WAV, M4A, MP3, FLAC, Ogg, AIFF), ELAN, FLEx, Praat and Toolbox files (.eaf, .flextext, .lift, .TextGrid, .db, .sfm, .lex), and plain text (.txt).";
+  "wugs imports recordings (WAV, M4A, MP3, FLAC, Ogg, AIFF), ELAN, FLEx, Praat, Toolbox, CoNLL-U and TEI files (.eaf, .flextext, .lift, .TextGrid, .db, .sfm, .lex, .conllu, .xml), tables of sentences (.csv, .tsv, .xlsx, .ods) and plain text (.txt).";
+
+/** What exporting every text did, for the toast: how many files, and the texts that failed with why. */
+export function exportedAllLines(saved: number, total: number, folder: string, failed: readonly { title: string; error: string }[], notes: number): string[] {
+  const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`;
+  const lines = [saved === 0 ? "No text was exported." : `Saved ${n(saved, "text", "texts")} of ${total} in ${folder}.`];
+  if (notes > 0) lines.push(`${n(notes, "export has", "exports have")} notes; export a text alone to read them.`);
+  for (const f of failed.slice(0, 5)) lines.push(`«${f.title || "untitled"}»: ${f.error}`);
+  if (failed.length > 5) lines.push(`and ${failed.length - 5} more could not be exported.`);
+  return lines;
+}
+
+/** What reading a SayMore project did (`import_saymore`). */
+export type SayMoreImport = { sessions: number; transcribed: number; empty: number; recordings: number; details: number; failed: [string, string][]; text: string | null };
+
+/** The toast after a SayMore project was read. */
+export function saymoreLines(r: SayMoreImport): string[] {
+  const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`;
+  const lines = [`Read ${n(r.sessions, "session", "sessions")}: ${n(r.transcribed, "transcription", "transcriptions")} from their ELAN files${r.empty > 0 ? `, and ${n(r.empty, "new empty text", "new empty texts")} for sessions not transcribed yet` : ""}.`];
+  if (r.recordings > 0) lines.push(`${n(r.recordings, "recording was", "recordings were")} imported and linked, so the texts open with their sound.`);
+  if (r.details > 0) lines.push(`${n(r.details, "detail", "details")} (date, place, genre, speakers…) written from the session files; see them under the text's Details.`);
+  for (const [id, e] of r.failed.slice(0, 5)) lines.push(`${id}: ${e}`);
+  if (r.failed.length > 5) lines.push(`and ${r.failed.length - 5} more sessions could not be read.`);
+  return lines;
+}

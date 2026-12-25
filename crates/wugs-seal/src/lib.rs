@@ -9,8 +9,11 @@
 //!   payloads removed (`SealOptions::strip_loro`), keeping `resolved`
 //! - `exports/elan/<text>.eaf`, `exports/flextext/<text>.flextext`,
 //!   `exports/lift/lexicon.lift`: current state in community formats
-//! - `metadata/olac.xml` (one OLAC record), `metadata/imdi.xml` (minimal
-//!   IMDI; enrich when Person/Session entities land, roadmap item 11),
+//! - `exports/cldf/`: the lexicon and every glossed sentence as a CLDF
+//!   Dictionary dataset (`wugs-cldf`), restricted texts included like
+//!   everything else in the bag, when the project has entries or glosses
+//! - `metadata/olac.xml` (one OLAC record), `metadata/imdi.xml` (a Session per
+//!   text with its details and actors; not yet XSD-valid),
 //!   `metadata/access.json` (access levels, people, consent)
 //! - `metadata/third-party.txt`, only when the project holds reference
 //!   lists made by others (SIL Semantic Domains, Concepticon concept lists):
@@ -168,11 +171,23 @@ fn write_bag(project: &Project, staging: &Path, opts: &SealOptions) -> Result<Se
         let flextext = format!("exports/flextext/{stem}.flextext");
         bag.put(&flextext, wugs_flex::export_flextext(project, &id)?.as_bytes())?;
         let title = project.proj.field_str(&id, "title")?.unwrap_or_else(|| id.clone());
-        texts.push(metadata::TextEntry { id, title, files: vec![eaf, flextext] });
+        let session = metadata::session_info(project, &id)?;
+        texts.push(metadata::TextEntry { id, title, files: vec![eaf, flextext], session });
     }
     let lexemes = live_of_kind(project, "lexeme")?.len();
     if lexemes > 0 {
         bag.put("exports/lift/lexicon.lift", wugs_flex::export_lift(project)?.as_bytes())?;
+    }
+
+    let (translation_tiers, transcription_tiers) = wugs_cldf::corpus_tiers(project)?;
+    let cldf = wugs_cldf::export(
+        project,
+        &wugs_cldf::Options { title: "Dictionary", generator: "wugs-seal", transcription_tiers: &transcription_tiers, translation_tiers: &translation_tiers, include_restricted: true, audio: None },
+    )?;
+    if cldf.entries + cldf.examples > 0 {
+        for (name, contents) in &cldf.files {
+            bag.put(&format!("exports/cldf/{name}"), contents.as_bytes())?;
+        }
     }
 
     let title = project_title(project)?;
@@ -292,12 +307,23 @@ fn strip_loro(line: &str) -> Option<String> {
     Some(op.to_json())
 }
 
+/// The setting holding the project's own title, shared with every device (`PROJECT_TITLE`).
+pub const PROJECT_TITLE: &str = "project-title";
+
+/// The project's title: the `project-title` setting, else `project.json`'s
+/// title, else «<language> documentation» when the project names its
+/// language, else the project's id.
 fn project_title(project: &Project) -> Result<String, String> {
+    if let Some(t) = project.setting(PROJECT_TITLE)?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) {
+        return Ok(t);
+    }
     let text = fs::read_to_string(project.root.join("project.json")).map_err(|e| format!("project.json: {e}"))?;
     let v = json::parse(&text).map_err(|e| format!("project.json: {e}"))?;
-    Ok(v.get_str("title")
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("wugs project {}", project.project_id)))
+    if let Some(t) = v.get_str("title").filter(|t| !t.trim().is_empty()) {
+        return Ok(t.to_string());
+    }
+    let lang = project.project_language()?;
+    Ok(if lang.name.trim().is_empty() { format!("wugs project {}", project.project_id) } else { format!("{} documentation", lang.name.trim()) })
 }
 
 pub(crate) fn live_of_kind(project: &Project, kind: &str) -> Result<Vec<String>, String> {

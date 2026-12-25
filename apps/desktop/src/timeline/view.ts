@@ -4,10 +4,14 @@
 // allocates beyond scratch state created up front.
 import { token } from "../theme/tokens";
 import { AnalysisLayer } from "./analysis-layer";
+import { SpectrogramLayer } from "./spectrogram-layer";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   addSegment,
   autoSegment,
+  roughTime,
+  roughUntime,
+  shiftTrack,
   deleteSegment,
   deleteSegments,
   editSegmentContent,
@@ -28,9 +32,10 @@ import { getSelection, getState, refreshConflicts, refreshText, reloadTexts, sel
 import { tint } from "../assist/logic";
 import { crossedDragThreshold, dragEdge, grabOffset, hitTest, DRAG_PX, type Edge, type Hit } from "./gestures";
 import { laneBounds, snapDragged, snapRange, type Span } from "./snap";
-import { editRules, type EditRules, type Granularity } from "./edit-rules";
+import { editRules, roughLines, type EditRules, type Granularity } from "./edit-rules";
 import { checkOf, edgeEntry, UndoHistory, type SegmentCheck, type UndoEntry, type UndoStack } from "./undo";
 import { StripCache } from "./strips";
+import { nextGap, uncovered } from "./gaps";
 import { editBlocker, NO_TRACKS, parseTracks, shuttle, toggleHidden, toggleLocked, toggleMuted, tracksKey, pxPerSecToSlider, sliderToPxPerSec, type Tracks } from "./tracks";
 import { THEME_EVENT } from "../theme/theme";
 import {
@@ -169,6 +174,7 @@ export class TimelineView {
   readonly element: HTMLElement;
   /** Praat's pitch, intensity and formants over the waveform. */
   readonly analysis = new AnalysisLayer();
+  readonly spectrogram = new SpectrogramLayer();
   private canvas = h("canvas", { className: "tl-canvas" });
   private editBox = h("input", { className: "tl-edit", hidden: true });
   private confirmBar = h("div", { className: "tl-confirm", hidden: true });
@@ -184,6 +190,8 @@ export class TimelineView {
 
   private text: TextDetail | null = null;
   private lanes: Lane[] = [];
+  /** Tap to segment: where the last Enter fell while playing (ELAN's segmentation mode). */
+  private tapFromMs: number | null = null;
   /** Lock, hide and mute for this text on this computer (tracks.ts). */
   private tracks: Tracks = NO_TRACKS;
   /** Called when a track toggle or the zoom changed, so the panel redraws its headers. */
@@ -329,6 +337,7 @@ export class TimelineView {
 
   setMedia(info: PeaksInfo | null, sourceId: string | null): void {
     this.analysis.setSource(info !== null ? sourceId : null);
+    this.spectrogram.setSource(info !== null ? sourceId : null);
     this.info = info;
     this.strips = info !== null && sourceId !== null ? new StripCache(sourceId, info.sampleRate, info.durationMs) : null;
     // Another panel may have loaded this recording to play a segment
@@ -345,7 +354,11 @@ export class TimelineView {
       // finds the nearest word edge.
       speechSpans({ source: sourceId, granularity: "word" })
         .then((spans) => {
-          if (this.spansFor === sourceId) this.spans = spans;
+          if (this.spansFor === sourceId) {
+            this.spans = spans;
+            // The "next speech with no segment" button counts from these.
+            this.onEditStateChange();
+          }
         })
         .catch(() => {});
     }
@@ -478,6 +491,58 @@ export class TimelineView {
     this.setVp({ ...this.vp(), durationMs: duration });
   }
 
+  /** Set while `picture` draws: no playhead, selection, machine tints or drafts. */
+  private forPicture = false;
+  /** Where the pointer is over the waveform band, for the analysis readout. */
+  private hoverMs: number | null = null;
+
+  /** What the view shows as a PNG (data URL) for a paper or a handout: the
+   * ruler, waveform, spectrogram and curves that are on, and every track,
+   * on white, at three times the screen's size so it prints sharp, each
+   * track's name in a margin on its left. Null with no text. */
+  picture(scale = 3): string | null {
+    if (this.text === null) return null;
+    const rect = this.element.getBoundingClientRect();
+    const w = Math.max(1, Math.floor(rect.width));
+    const used = RULER_H + WAVE_H + this.lanes.length * TIER_H + 1;
+    this.forPicture = true;
+    try {
+      this.canvas.width = Math.floor(w * scale);
+      this.canvas.height = Math.floor(used * scale);
+      this.ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      this.draw();
+      const out = document.createElement("canvas");
+      const c = out.getContext("2d");
+      if (c === null) return null;
+      // The margin is as wide as the longest track name.
+      const font = "12px system-ui";
+      c.font = font;
+      const margin = Math.ceil(Math.min(160, Math.max(0, ...this.lanes.map((l) => c.measureText(l.name).width))) + 16);
+      out.width = this.canvas.width + Math.round(margin * scale);
+      out.height = this.canvas.height;
+      c.fillStyle = "#ffffff";
+      c.fillRect(0, 0, out.width, out.height);
+      c.drawImage(this.canvas, Math.round(margin * scale), 0);
+      c.setTransform(scale, 0, 0, scale, 0, 0);
+      c.font = font;
+      c.fillStyle = this.colors.ink;
+      c.textBaseline = "middle";
+      this.lanes.forEach((lane, i) => {
+        if (this.isHidden(lane)) return;
+        c.save();
+        c.beginPath();
+        c.rect(0, 0, margin - 8, used);
+        c.clip();
+        c.fillText(lane.name, 6, RULER_H + WAVE_H + i * TIER_H + TIER_H / 2);
+        c.restore();
+      });
+      return out.toDataURL("image/png");
+    } finally {
+      this.forPicture = false;
+      this.resize();
+    }
+  }
+
   private resize(): void {
     const rect = this.element.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
@@ -507,9 +572,10 @@ export class TimelineView {
     if (this.strips !== null && this.info !== null) {
       const channels = Math.min(this.info.channels, MAX_DRAWN_CHANNELS);
       for (let c = 0; c < channels; c++) this.strips.prefetch(v, c);
+      this.spectrogram.draw(this.ctx, v, RULER_H, WAVE_H);
       this.drawWave(v, channels);
-      this.drawSpeech(v);
-      this.analysis.draw(this.ctx, v, RULER_H, WAVE_H);
+      if (!this.forPicture) this.drawSpeech(v);
+      this.analysis.draw(this.ctx, v, RULER_H, WAVE_H, this.forPicture ? null : this.hoverMs);
     } else {
       ctx.fillStyle = this.colors.muted;
       ctx.font = "12px system-ui";
@@ -517,6 +583,7 @@ export class TimelineView {
     }
     this.drawRuler(v);
     this.drawLanes(v);
+    if (this.forPicture) return;
     this.drawCursor(v);
     if (this.showPerf) this.drawPerf();
   }
@@ -531,7 +598,7 @@ export class TimelineView {
     const msPerPx = 1000 / v.pxPerSec;
     ctx.strokeStyle = this.colors.wave;
     ctx.lineWidth = 1;
-    ctx.globalAlpha = this.analysis.showing() ? 0.3 : 1;
+    ctx.globalAlpha = this.analysis.showing() || this.spectrogram.showing() ? 0.3 : 1;
     for (let c = 0; c < channels; c++) {
       const mid = RULER_H + laneH * c + laneH / 2;
       const amp = laneH / 2 - 2;
@@ -609,7 +676,7 @@ export class TimelineView {
         this.drawSegment(v, draft !== null && draft.id === seg.id ? { ...seg, ...draft } : seg, top);
       }
       ctx.globalAlpha = 1;
-      if (this.drag?.kind === "create" && this.drag.lane === i) {
+      if (this.drag?.kind === "create" && this.drag.lane === i && !this.forPicture) {
         const r = this.createRange(i, this.drag.anchorMs, this.drag.currentMs);
         const x0 = timeToX(v, r.startMs);
         const x1 = timeToX(v, r.endMs);
@@ -627,9 +694,9 @@ export class TimelineView {
     if (x1 < 0 || x0 > v.widthPx) return;
     const y = top + 4;
     const hgt = TIER_H - 8;
-    const selected = seg.id === this.selected;
+    const selected = seg.id === this.selected && !this.forPicture;
     // Machine output stays tinted until a person edits it.
-    const machine = seg.machine === null ? null : tint(seg.machine);
+    const machine = seg.machine === null || this.forPicture ? null : tint(seg.machine);
     ctx.fillStyle = machine === "very-unsure" ? this.colors.veryUnsure : machine === "unsure" ? this.colors.unsure : selected ? this.colors.selectedBox : this.colors.box;
     ctx.strokeStyle = selected ? this.colors.accent : this.colors.line;
     ctx.lineWidth = selected ? 2 : 1;
@@ -778,6 +845,8 @@ export class TimelineView {
       const drag = this.drag;
       if (drag === null) {
         this.updateHoverCursor(x, y);
+        const inBand = x >= 0 && x <= this.vp().widthPx && y >= RULER_H && y < RULER_H + WAVE_H;
+        this.hoverMs = inBand ? Math.max(0, xToTime(this.vp(), x)) : null;
         return;
       }
       this.interacted = true;
@@ -927,6 +996,9 @@ export class TimelineView {
       } else if (ev.key === "m" || ev.key === "M") {
         ev.preventDefault();
         void this.mergeWithNext();
+      } else if (ev.key === "Enter" && !ev.shiftKey && playback.isPlaying()) {
+        ev.preventDefault();
+        this.tap();
       } else if (ev.key === " ") {
         ev.preventDefault();
         this.togglePlay();
@@ -934,6 +1006,7 @@ export class TimelineView {
         ev.preventDefault();
         if (!this.refuseSelected()) this.askDelete(this.selected);
       } else if (ev.key === "Escape") {
+        this.tapFromMs = null;
         this.select(null);
         this.closeConfirm();
       }
@@ -978,7 +1051,44 @@ export class TimelineView {
 
   // ------------------------------------------------------------- intents
 
-  private async commitCreate(laneIdx: number, aMs: number, bMs: number): Promise<void> {
+  /** The lane taps write on: the selected segment's, else the utterance track's, else the first. */
+  private tapLane(): number {
+    const text = this.text;
+    if (text === null) return -1;
+    const sel = this.selected === null ? null : this.findSegment(this.selected);
+    if (sel !== null) {
+      const i = this.lanes.findIndex((l) => l.tierId === sel.tier);
+      if (i >= 0) return i;
+    }
+    const utt = this.lanes.findIndex((l) => text.tiers.some((t) => t.id === l.tierId && t.utterance === true));
+    return utt >= 0 ? utt : this.lanes.length > 0 ? 0 : -1;
+  }
+
+  /** Enter while playing: the first press marks a start, each later press
+   * makes a segment from the last press to now, so a recording is cut by
+   * ear as it plays. Edges snap to speech within the usual reach, which
+   * makes up for the delay of a key press. Escape forgets the mark. */
+  tap(): void {
+    if (this.info === null) return;
+    const now = playback.currentMs();
+    const laneIdx = this.tapLane();
+    const lane = this.lanes[laneIdx];
+    if (lane === undefined) return;
+    const why = this.laneBlock(lane);
+    if (why !== null) {
+      showToast({ tone: "info", lines: [why] });
+      return;
+    }
+    const from = this.tapFromMs;
+    this.tapFromMs = now;
+    if (from === null || now <= from) {
+      showToast({ tone: "info", lines: [`Marked a start on «${lane.name}». Press Enter at the end of each stretch as it plays; each press makes a segment. Escape stops.`] });
+      return;
+    }
+    void this.track(this.commitCreate(laneIdx, from, now, false));
+  }
+
+  private async commitCreate(laneIdx: number, aMs: number, bMs: number, selectIt = true): Promise<void> {
     const text = this.text;
     const lane = this.lanes[laneIdx];
     if (text === null || lane === undefined) return;
@@ -1003,7 +1113,7 @@ export class TimelineView {
       });
       await reloadTexts();
       await refreshText();
-      this.select(added.id);
+      if (selectIt) this.select(added.id);
       await refreshConflicts();
     } catch (e) {
       showToast({ tone: "error", lines: [errorText(e)] });
@@ -1358,6 +1468,128 @@ export class TimelineView {
     } catch (e) {
       showToast({ tone: "error", lines: [errorText(e)] });
       await refreshText();
+    }
+  }
+
+  /**
+   * Time a typed transcription roughly: the selected segment's track (else
+   * the utterance track), which has no times yet, laid over the recording's
+   * stretches of speech by sentence length. Undo takes the times away.
+   */
+  async roughTime(source: string): Promise<void> {
+    await this.track(this.roughTimeNow(source));
+  }
+
+  private async roughTimeNow(source: string): Promise<void> {
+    const text = this.text;
+    if (text === null) return;
+    const sel = this.selected === null ? null : this.findSegment(this.selected);
+    const tierId = sel?.tier ?? null;
+    const target = this.lanes.find((l) => (tierId !== null ? l.tierId === tierId : text.tiers.some((t) => t.id === l.tierId && t.utterance === true)));
+    const why = this.laneBlock(target);
+    if (why !== null) {
+      showToast({ tone: "info", lines: [why] });
+      return;
+    }
+    const stack = this.history();
+    try {
+      let out = await roughTime({ textId: text.id, source, tierId });
+      const timesOf = () => out.states.map((st) => checkOf(st, ["startMs", "endMs"]));
+      const entry: UndoEntry = {
+        label: "rough timing",
+        undo: async () => {
+          await roughUntime({ textId: text.id, expect: timesOf() });
+        },
+        redo: async () => {
+          out = await roughTime({ textId: text.id, source, tierId: out.tier });
+        },
+      };
+      stack?.push(entry);
+      await this.afterEdit();
+      showToast({
+        tone: "info",
+        lines: roughLines(out),
+        action: {
+          label: "Undo",
+          run: () => {
+            if (stack !== null && stack === this.history() && stack.isNewest(entry)) void this.undo();
+            else showToast({ tone: "info", lines: ["Later edits came after it; use Undo on the timeline to step back to it."] });
+          },
+        },
+      });
+    } catch (e) {
+      showToast({ tone: "error", lines: [errorText(e)] });
+    }
+  }
+
+  /** Stretches of speech the edit track has no segment over (none until the spans arrive). */
+  speechGaps(): readonly (readonly [number, number])[] {
+    const target = this.editTrack();
+    if (target === null || this.spans.length === 0) return [];
+    const lane = this.lanes.find((l) => l.tierId === target.id);
+    return uncovered(this.spans, lane?.segments ?? []);
+  }
+
+  /** Show and play the next stretch of speech the edit track has no segment over. */
+  goToNextGap(): void {
+    const gap = nextGap(this.speechGaps(), playback.currentMs());
+    if (gap === null) return;
+    this.select(null);
+    this.seekTo(gap[0]);
+    playback.playRange(gap[0], gap[1]);
+  }
+
+  /** The track a whole-track edit works on: the selected segment's, else the utterance track. */
+  editTrack(): { id: string; name: string } | null {
+    const text = this.text;
+    if (text === null) return null;
+    const sel = this.selected === null ? null : this.findSegment(this.selected);
+    const tier = sel !== null ? text.tiers.find((t) => t.id === sel.tier) : text.tiers.find((t) => t.utterance === true);
+    return tier === undefined ? null : { id: tier.id, name: tier.name };
+  }
+
+  /** Move every timed segment of the edit track by `deltaMs`; Undo moves them back. */
+  async shiftTimes(deltaMs: number): Promise<void> {
+    await this.track(this.shiftTimesNow(deltaMs));
+  }
+
+  private async shiftTimesNow(deltaMs: number): Promise<void> {
+    const text = this.text;
+    const target = this.editTrack();
+    if (text === null || target === null) return;
+    const why = this.laneBlock(this.lanes.find((l) => l.tierId === target.id));
+    if (why !== null) {
+      showToast({ tone: "info", lines: [why] });
+      return;
+    }
+    const stack = this.history();
+    try {
+      let out = await shiftTrack({ textId: text.id, tierId: target.id, deltaMs, expect: [] });
+      const timesOf = () => out.states.map((st) => checkOf(st, ["startMs", "endMs"]));
+      const entry: UndoEntry = {
+        label: "shift times",
+        undo: async () => {
+          out = await shiftTrack({ textId: text.id, tierId: target.id, deltaMs: -deltaMs, expect: timesOf() });
+        },
+        redo: async () => {
+          out = await shiftTrack({ textId: text.id, tierId: target.id, deltaMs, expect: timesOf() });
+        },
+      };
+      stack?.push(entry);
+      await this.afterEdit();
+      showToast({
+        tone: "info",
+        lines: [`Moved ${out.sentences === 1 ? "1 segment" : `${out.sentences} segments`} of «${out.tierName}» ${deltaMs > 0 ? "later" : "earlier"} by ${Math.abs(deltaMs)} ms.`],
+        action: {
+          label: "Undo",
+          run: () => {
+            if (stack !== null && stack === this.history() && stack.isNewest(entry)) void this.undo();
+            else showToast({ tone: "info", lines: ["Later edits came after it; use Undo on the timeline to step back to it."] });
+          },
+        },
+      });
+    } catch (e) {
+      showToast({ tone: "error", lines: [errorText(e)] });
     }
   }
 

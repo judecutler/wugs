@@ -65,9 +65,16 @@ struct CanonEntry {
     attrs: Vec<(String, String)>,
     lexical_unit: Multi,
     citation: Multi,
-    senses: Vec<(Vec<(String, String)>, Option<String>, Multi, Multi)>,
+    senses: Vec<(Vec<(String, String)>, Option<String>, Multi, Multi, Vec<CanonExample>)>,
     variants: Vec<(Vec<(String, String)>, Multi)>,
+    pronunciations: Vec<(Vec<(String, String)>, Multi, Vec<Vec<(String, String)>>)>,
+    /// Each `<relation>`'s attributes, the entry's then each sense's (sense id, attributes).
+    relations: Vec<(String, Vec<(String, String)>)>,
 }
+
+/// An example: attributes, its forms, and each translation's type and forms.
+#[derive(Debug, PartialEq)]
+struct CanonExample(Vec<(String, String)>, Multi, Vec<(Option<String>, Multi)>);
 
 fn canon_lift(s: &str) -> Vec<CanonEntry> {
     let root = xml::parse(s).unwrap();
@@ -88,10 +95,22 @@ fn canon_lift(s: &str) -> Vec<CanonEntry> {
                             .map(|g| (attr(g, "lang").unwrap(), g.child("text").unwrap().deep_text()))
                             .collect(),
                         forms(s.child("definition")),
+                        s.children_named("example")
+                            .map(|x| CanonExample(attrs(x), forms(Some(x)), x.children_named("translation").map(|t| (attr(t, "type"), forms(Some(t)))).collect()))
+                            .collect(),
                     )
                 })
                 .collect(),
             variants: e.children_named("variant").map(|v| (attrs(v), forms(Some(v)))).collect(),
+            pronunciations: e.children_named("pronunciation").map(|x| (attrs(x), forms(Some(x)), x.children_named("media").map(attrs).collect())).collect(),
+            relations: {
+                let mut r: Vec<(String, Vec<(String, String)>)> = e.children_named("relation").map(|x| (String::new(), attrs(x))).collect();
+                for s in e.children_named("sense") {
+                    r.extend(s.children_named("relation").map(|x| (attr(s, "id").unwrap_or_default(), attrs(x))));
+                }
+                r.sort();
+                r
+            },
         })
         .collect();
     v.sort_by(|a, b| a.id.cmp(&b.id));
@@ -204,8 +223,44 @@ fn fixtures_read_as_intended() {
 fn lift_round_trip_is_semantically_identical() {
     let (root, mut p) = temp_project();
     let r = import_lift(&mut p, LIFT).unwrap();
-    assert_eq!((r.entries_created, r.senses_created, r.variants_created), (6, 7, 1), "everything imported once");
+    assert_eq!((r.entries_created, r.senses_created, r.variants_created, r.examples_created, r.pronunciations_created), (6, 7, 1, 2, 2), "everything imported once");
+    assert_eq!(r.relations_created, 2, "the Compare pair FLEx lists on both ends is one relation, plus Calendar");
     assert_eq!(canon_lift(&export_lift(&p).unwrap()), canon_lift(LIFT), "exported LIFT matches the original");
+    // Examples arrive as the sense's examples, editable like any.
+    let exm = p.proj.entities_of_kind("example").unwrap();
+    let sense = p.proj.field_str(&exm[0], "sense").unwrap().unwrap();
+    let ex = p.examples(&sense).unwrap();
+    assert_eq!((ex[0].sentence.as_str(), ex[0].translation.as_str(), ex[0].reference.as_deref()), ("Köpek havladı.", "The dog barked.", Some("Notebook 2, p. 14")));
+    p.set_example_text(&ex[0].id, "translation", "The dog was barking.").unwrap();
+    p.add_example(&sense, "Köpek koştu.", "The dog ran.", None, None).unwrap();
+    let out = canon_lift(&export_lift(&p).unwrap());
+    let kopek = &out.iter().find(|e| e.id == "köpek_6f1a").unwrap().senses[0].4;
+    assert_eq!(kopek[0].2, vec![(Some("Free translation".to_string()), vec![("en".to_string(), "The dog was barking.".to_string()), ("de".to_string(), "Der Hund bellte.".to_string())])], "the edit replaces the first translation, the others stay");
+    assert_eq!(kopek[2].1, vec![("tr".to_string(), "Köpek koştu.".to_string())], "a new example is written in the entry's language");
+    assert_eq!(kopek[2].2, vec![(None, vec![("en".to_string(), "The dog ran.".to_string())])]);
+    // Pronunciations arrive as the entry's, their media file names kept for the way back.
+    let lex = p.proj.field_str(&sense, "lexeme").unwrap().unwrap();
+    let said = p.pronunciations(&lex).unwrap();
+    assert_eq!(said.iter().map(|x| x.form.as_str()).collect::<Vec<_>>(), ["cœˈpec", ""]);
+    p.set_pronunciation_form(&said[1].id, "cœˈpek").unwrap();
+    let gel_id = p.proj.entities_of_kind("lexeme").unwrap().into_iter().find(|l| p.proj.field_str(l, "lemma").unwrap().as_deref() == Some("gel")).unwrap();
+    p.add_pronunciation(&gel_id, "ɟel", None).unwrap();
+    let out = canon_lift(&export_lift(&p).unwrap());
+    let kopek = &out.iter().find(|e| e.id == "köpek_6f1a").unwrap().pronunciations;
+    assert_eq!(kopek[1].1, vec![("tr-fonipa".to_string(), "cœˈpek".to_string())], "a form typed into a media-only pronunciation");
+    assert_eq!(kopek[1].2, vec![vec![("href".to_string(), "köpek-2.wav".to_string())]], "its media kept");
+    let gel = &out.iter().find(|e| e.id == "gel_8c3d").unwrap().pronunciations;
+    assert_eq!(gel[0].1, vec![("tr-fonipa".to_string(), "ɟel".to_string())]);
+    // Relations read from both ends, and one added in wugs goes out under its entry.
+    let yuz1 = p.proj.entities_of_kind("lexeme").unwrap().into_iter().find(|l| p.proj.field_str(l, "x.lift.id").unwrap().as_deref() == Some("yüz_1")).unwrap();
+    let yuz2 = p.relations(&yuz1).unwrap()[0].other.clone();
+    assert_eq!(p.relations(&yuz2).unwrap()[0].relation, "compare");
+    p.add_relation(&yuz1, "antonym", &gel_id).unwrap();
+    let out = canon_lift(&export_lift(&p).unwrap());
+    let y = &out.iter().find(|e| e.id == "yüz_1").unwrap().relations;
+    assert!(y.iter().any(|(_, a)| a.contains(&("type".to_string(), "Antonym".to_string())) && a.contains(&("ref".to_string(), "gel_8c3d".to_string()))), "{y:?}");
+    let g = &out.iter().find(|e| e.id == "gel_8c3d").unwrap().relations;
+    assert!(g.iter().any(|(_, a)| a.contains(&("ref".to_string(), "yüz_1".to_string()))), "the antonym is written on its other end too: {g:?}");
     fs::remove_dir_all(root).ok();
 }
 
@@ -215,12 +270,46 @@ fn lift_report_names_what_is_not_carried() {
     let r = import_lift(&mut p, LIFT).unwrap();
     assert_eq!(r.spans_flattened, 1, "one span flattened");
     let nc = &r.not_carried.0;
-    assert_eq!(nc.get("sense/example"), Some(&1), "example counted: {nc:?}");
-    assert_eq!(nc.get("entry/note"), Some(&1), "note counted: {nc:?}");
+    assert_eq!(nc.get("example/note"), None, "an example's note is kept: {nc:?}");
+    assert_eq!(r.kept.0.get("example/note"), Some(&1), "{:?}", r.kept.0);
+    assert_eq!(nc.get("entry/note"), None, "an entry's note is carried: {nc:?}");
+    assert_eq!(r.notes, 1);
     assert_eq!(nc.get("header"), Some(&1), "header counted: {nc:?}");
     assert_eq!(nc.get("form/annotation"), Some(&1), "form annotation counted: {nc:?}");
-    assert_eq!(r.not_carried.total(), 4, "nothing else dropped: {nc:?}");
+    assert_eq!(r.not_carried.total(), 2, "nothing else dropped: {nc:?}");
     fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn lift_notes_come_in_and_go_back_out_with_edits() {
+    let (root, mut p) = temp_project();
+    import_lift(&mut p, LIFT).unwrap();
+    let lexemes = p.proj.entities_of_kind("lexeme").unwrap();
+    let yuz2 = lexemes.iter().find(|l| p.proj.field_str(l, "x.lift.id").unwrap().as_deref() == Some("yüz_2")).unwrap().clone();
+    assert_eq!(p.proj.field_str(&yuz2, "notes").unwrap().as_deref(), Some("homograph of yüz 'face'"));
+    let flat = |x: &str| x.lines().map(str::trim).collect::<String>();
+    let out = flat(&export_lift(&p).unwrap());
+    assert!(out.contains("<note><form lang=\"en\"><text>homograph of yüz 'face'</text></form></note>") || out.contains("<note><form lang=\"en\"><text>homograph of yüz &apos;face&apos;</text></form></note>"), "{out}");
+
+    // Edited in wugs, the note goes out as it reads now; a sense note typed in wugs goes out too.
+    p.set_lexeme_notes(&yuz2, "not the same word as yüz 'face'").unwrap();
+    let sense = p.proj.ordered_children("lexeme", &yuz2, "sense").unwrap()[0].clone();
+    p.set_sense_text(&sense, "notes", "ask about the causative").unwrap();
+    let out = flat(&export_lift(&p).unwrap());
+    assert!(!out.contains("homograph of"), "{out}");
+    assert!(out.contains("not the same word as yüz"), "{out}");
+    assert!(out.contains("<note><form lang=\"en\"><text>ask about the causative</text></form></note>"), "{out}");
+
+    // Cleared, it is left out; and the export reads back unchanged.
+    p.set_lexeme_notes(&yuz2, "").unwrap();
+    let out = export_lift(&p).unwrap();
+    assert!(!out.contains("not the same word"), "{out}");
+    let (root2, mut q) = temp_project();
+    let r = import_lift(&mut q, &out).unwrap();
+    assert_eq!(r.notes, 1, "the sense's note");
+    assert_eq!(export_lift(&q).unwrap(), out);
+    fs::remove_dir_all(root).ok();
+    fs::remove_dir_all(root2).ok();
 }
 
 #[test]
@@ -492,5 +581,204 @@ fn reanalysing_an_imported_word_keeps_its_flex_identity() {
     let out = export_flextext(&p, &txt).unwrap();
     assert!(out.contains("guid=\"c0de0001-0000-4000-8000-0000000000m1\"") && out.contains("guid=\"c0de0001-0000-4000-8000-0000000000m2\""), "morph guids survive to the export");
     assert!(out.contains(">PL.NOM</item>"), "the new gloss is exported");
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn an_allomorph_added_in_wugs_goes_out_as_a_variant() {
+    let (root, mut p) = temp_project();
+    let ((lex, _), _) = p.add_lexeme("-ler", "PL").unwrap();
+    p.add_allomorph(&lex, "-lar").unwrap();
+    let out = export_lift(&p).unwrap();
+    let doc = xml::parse(&out).unwrap();
+    let entry = doc.children_named("entry").next().unwrap();
+    let variants: Vec<Multi> = entry.children_named("variant").map(|v| forms(Some(v))).collect();
+    assert_eq!(variants.len(), 1, "{out}");
+    assert!(format!("{variants:?}").contains("-lar"), "{out}");
+    // Read back, it is an other form of the same entry.
+    let (root2, mut q) = temp_project();
+    import_lift(&mut q, &out).unwrap();
+    let lex2 = q.proj.entities_of_kind("lexeme").unwrap()[0].clone();
+    assert_eq!(q.allomorphs(&lex2).unwrap().iter().map(|(_, f)| f.as_str()).collect::<Vec<_>>(), ["-lar"]);
+    fs::remove_dir_all(root).ok();
+    fs::remove_dir_all(root2).ok();
+}
+
+#[test]
+fn flextext_notes_become_notes_and_go_back_out() {
+    let (root, mut p) = temp_project();
+    let r = import_flextext(&mut p, FLEXTEXT, "T").unwrap();
+    let txt = r.texts[0].clone();
+    let seg = p.proj.ordered_children("text", &txt, "segment").unwrap().into_iter().find(|s| !p.segment_notes(s).unwrap().is_empty()).expect("the note became a note");
+    let notes = p.segment_notes(&seg).unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].1, "Said quickly; check the vowel of \"came\".");
+    // Unchanged, it goes out as it came (the round trip test checks the rest).
+    let out = export_flextext(&p, &txt).unwrap();
+    assert_eq!(out.matches("type=\"note\"").count(), 1, "{out}");
+    assert!(out.contains("check the vowel of"));
+    // Edited and added in wugs, the export follows.
+    p.set_note(&txt, &notes[0].0, "Said quickly.").unwrap();
+    p.add_segment_note(&txt, &seg, "Second take is clearer.").unwrap();
+    let out = export_flextext(&p, &txt).unwrap();
+    assert!(out.contains("<item type=\"note\" lang=\"en\">Said quickly.</item>") && out.contains("<item type=\"note\" lang=\"en\">Second take is clearer.</item>"), "{out}");
+    assert!(!out.contains("check the vowel"));
+    for (id, _) in p.segment_notes(&seg).unwrap() {
+        p.delete_note(&txt, &id).unwrap();
+    }
+    assert!(!export_flextext(&p, &txt).unwrap().contains("type=\"note\""), "deleted notes leave");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn illustrations_wait_for_their_picture_and_go_back_out() {
+    let lift = r#"<?xml version="1.0" encoding="UTF-8"?>
+<lift version="0.13">
+  <entry id="kesi_1" guid="11111111-1111-1111-1111-111111111111">
+    <lexical-unit><form lang="kan"><text>kesi</text></form></lexical-unit>
+    <sense id="kesi_s1">
+      <gloss lang="en"><text>fox</text></gloss>
+      <illustration href="fox.jpg"><label><form lang="en"><text>a red fox</text></form></label></illustration>
+      <illustration href="den.png"/>
+    </sense>
+  </entry>
+</lift>"#;
+    let (root, mut p) = temp_project();
+    let r = import_lift(&mut p, lift).unwrap();
+    assert_eq!(r.not_carried.total(), 0, "{:?}", r.not_carried);
+    assert_eq!(r.illustrations.len(), 2);
+    let (sense, href) = r.illustrations[0].clone();
+    assert_eq!(href, "fox.jpg");
+    // Not found yet: both go back out as they came.
+    let out = export_lift(&p).unwrap();
+    assert!(out.contains(r#"<illustration href="fox.jpg">"#) && out.contains("a red fox") && out.contains(r#"<illustration href="den.png"/>"#), "{out}");
+    // Found beside the file: it becomes the picture, its label kept, written once.
+    let blob = format!("blake3:{}", "cd".repeat(32));
+    wugs_flex::attach_illustration(&mut p, &sense, "fox.jpg", &blob, "fox.jpg").unwrap();
+    assert_eq!(p.sense_picture(&sense).unwrap(), Some((blob, "fox.jpg".to_string())));
+    let out = export_lift(&p).unwrap();
+    assert_eq!(out.matches(r#"href="fox.jpg""#).count(), 1, "{out}");
+    assert!(out.contains("a red fox") && out.contains(r#"href="den.png""#), "{out}");
+    // Taken off the sense in wugs: it no longer goes out.
+    p.set_sense_picture(&sense, None).unwrap();
+    let out = export_lift(&p).unwrap();
+    assert!(!out.contains("fox.jpg") && out.contains("den.png"), "{out}");
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn lift_semantic_domain_traits_become_links_and_go_back_out() {
+    let (root, mut p) = temp_project();
+    let row = |code: &str, guid: &str, label: &str| wugs_core::DomainRow { code: code.into(), guid: guid.into(), label: label.into(), description: String::new() };
+    p.import_semantic_domains(
+        "semdom:v4",
+        &[row("1", "63403699-07C1-43F3-A47C-069D6E4316E5", "Universe, creation"), row("1.1", "999581C4-1611-4ACB-AE1B-5E6C1DFE6F0C", "Sky")],
+    )
+    .unwrap();
+    let lift = r#"<?xml version="1.0" encoding="UTF-8"?>
+<lift version="0.13">
+  <entry id="gok_1" guid="11110000-0000-4000-8000-000000000001">
+    <lexical-unit><form lang="tr"><text>gök</text></form></lexical-unit>
+    <trait name="morph-type" value="stem"/>
+    <sense id="gok_s1">
+      <gloss lang="en"><text>sky</text></gloss>
+      <trait name="semantic-domain-ddp4" value="1.1 Sky"/>
+      <trait name="semantic-domain-ddp4" value="9.9.9 Nowhere"/>
+      <trait name="usage-type" value="archaic"/>
+    </sense>
+  </entry>
+</lift>"#;
+    let r = import_lift(&mut p, lift).unwrap();
+    assert_eq!((r.domains_linked, r.domains_unmatched), (1, 1));
+    assert_eq!(r.not_carried.total(), 0, "{:?}", r.not_carried.0);
+    let lex = p.proj.entities_of_kind("lexeme").unwrap()[0].clone();
+    let sense = p.proj.ordered_children("lexeme", &lex, "sense").unwrap()[0].clone();
+    let doms = p.sense_domains(&sense).unwrap();
+    assert_eq!(doms.len(), 1);
+    assert_eq!(p.proj.field_str(&doms[0].1, "code").unwrap().as_deref(), Some("1.1"));
+
+    let flat = |x: &str| x.lines().map(str::trim).collect::<String>();
+    let out = flat(&export_lift(&p).unwrap());
+    assert!(out.contains(r#"<trait name="morph-type" value="stem"/>"#), "{out}");
+    assert!(out.contains(r#"<trait name="usage-type" value="archaic"/>"#), "{out}");
+    assert!(out.contains(r#"<trait name="semantic-domain-ddp4" value="9.9.9 Nowhere"/>"#), "an unmatched one stays as written: {out}");
+    assert!(out.contains(r#"<trait name="semantic-domain-ddp4" value="1.1 Sky"/>"#), "{out}");
+
+    // A domain assigned in wugs goes out too; one taken off does not.
+    let universe = p.proj.entities_of_kind("domain").unwrap().into_iter().find(|d| p.proj.field_str(d, "code").unwrap().as_deref() == Some("1")).unwrap();
+    p.assign_domain(&sense, &universe).unwrap();
+    p.unassign_domain(&sense, &doms[0].1).unwrap();
+    let out = flat(&export_lift(&p).unwrap());
+    assert!(out.contains(r#"value="1 Universe, creation""#), "{out}");
+    assert!(!out.contains(r#"value="1.1 Sky""#), "{out}");
+    fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn lift_etymologies_fields_and_subsenses_are_kept_and_written_back() {
+    let (root, mut p) = temp_project();
+    let lift = r#"<?xml version="1.0" encoding="UTF-8"?>
+<lift version="0.13">
+  <entry id="gul_1" guid="22220000-0000-4000-8000-000000000002">
+    <lexical-unit><form lang="tr"><text>gül</text></form></lexical-unit>
+    <etymology type="borrowed" source="Persian"><form lang="fa"><text>گل</text></form><gloss lang="en"><text>rose</text></gloss></etymology>
+    <field type="literal-meaning"><form lang="en"><text>the <span lang="fa">gol</span> flower</text></form></field>
+    <sense id="gul_s1">
+      <gloss lang="en"><text>rose</text></gloss>
+      <subsense id="gul_s1a"><gloss lang="en"><text>wild rose</text></gloss></subsense>
+      <example><form lang="tr"><text>Gül açtı.</text></form><note type="source"><form lang="en"><text>elicited, 2024</text></form></note></example>
+    </sense>
+  </entry>
+</lift>"#;
+    let r = import_lift(&mut p, lift).unwrap();
+    assert_eq!(r.not_carried.total(), 0, "{:?}", r.not_carried.0);
+    assert_eq!(r.kept.total(), 4, "{:?}", r.kept.0);
+    let flat = |x: &str| x.lines().map(str::trim).collect::<String>();
+    let out = flat(&export_lift(&p).unwrap());
+    for want in [
+        r#"<etymology type="borrowed" source="Persian"><form lang="fa"><text>گل</text></form><gloss lang="en"><text>rose</text></gloss></etymology>"#,
+        r#"<field type="literal-meaning"><form lang="en"><text>the gol flower</text></form></field>"#,
+        r#"<subsense id="gul_s1a"><gloss lang="en"><text>wild rose</text></gloss></subsense>"#,
+        r#"<note type="source"><form lang="en"><text>elicited, 2024</text></form></note></example>"#,
+    ] {
+        assert!(out.contains(want), "{want}\nin\n{out}");
+    }
+    // Our own export reads back to the same file.
+    let (root2, mut q) = temp_project();
+    let raw = export_lift(&p).unwrap();
+    import_lift(&mut q, &raw).unwrap();
+    assert_eq!(export_lift(&q).unwrap(), raw);
+    fs::remove_dir_all(root).ok();
+    fs::remove_dir_all(root2).ok();
+}
+
+#[test]
+fn lift_borrowed_etymology_is_the_entrys_loan_source() {
+    let (root, mut p) = temp_project();
+    let lift = r#"<?xml version="1.0" encoding="UTF-8"?>
+<lift version="0.13">
+<entry id="buku_1" guid="11111111-1111-4111-8111-111111111111"><lexical-unit><form lang="xyz"><text>buku</text></form></lexical-unit><etymology type="borrowed" source="Malay"><form lang="ms"><text>buku</text></form><gloss lang="en"><text>book</text></gloss></etymology><sense id="s1"><gloss lang="en"><text>book</text></gloss></sense></entry>
+<entry id="ama_1" guid="22222222-2222-4222-8222-222222222222"><lexical-unit><form lang="xyz"><text>ama</text></form></lexical-unit><etymology type="proto" source="PMP"><form lang="pmp"><text>*ama</text></form></etymology><sense id="s2"><gloss lang="en"><text>father</text></gloss></sense></entry>
+</lift>"#;
+    let r = import_lift(&mut p, lift).unwrap();
+    assert_eq!(r.loans, 1);
+    let lex = |p: &Project, id: &str| p.proj.entities_of_kind("lexeme").unwrap().into_iter().find(|l| p.proj.field_str(l, "x.lift.id").unwrap().as_deref() == Some(id)).unwrap();
+    let buku = lex(&p, "buku_1");
+    let ama = lex(&p, "ama_1");
+    assert_eq!(p.proj.field_str(&buku, "borrowed-from").unwrap().as_deref(), Some("Malay"));
+    assert_eq!(p.proj.field_str(&ama, "borrowed-from").unwrap(), None, "a proto-form is not a loan");
+    let flat = |x: &str| x.lines().map(str::trim).collect::<String>();
+    // Unchanged, the etymology goes out as it came, form and gloss kept.
+    let out = flat(&export_lift(&p).unwrap());
+    assert!(out.contains("<etymology type=\"borrowed\" source=\"Malay\"><form lang=\"ms\"><text>buku</text></form><gloss lang=\"en\"><text>book</text></gloss></etymology>"), "{out}");
+    // Edited, its source follows; a loan marked in wugs gets an etymology; cleared, it is left out.
+    p.set_lexeme_field(&buku, "borrowed-from", "Dutch").unwrap();
+    p.set_lexeme_field(&ama, "borrowed-from", "Arabic").unwrap();
+    let out = flat(&export_lift(&p).unwrap());
+    assert!(out.contains("<etymology type=\"borrowed\" source=\"Dutch\"><form lang=\"ms\">"), "{out}");
+    assert!(out.contains("<etymology type=\"proto\" source=\"PMP\">") && out.contains("<etymology type=\"borrowed\" source=\"Arabic\"/>"), "{out}");
+    p.set_lexeme_field(&buku, "borrowed-from", "").unwrap();
+    let out = flat(&export_lift(&p).unwrap());
+    assert!(!out.contains("source=\"Dutch\"") && !out.contains("source=\"Malay\""), "{out}");
     fs::remove_dir_all(root).ok();
 }

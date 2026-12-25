@@ -29,13 +29,39 @@ enabled = [                        # Conflicts, Devices and Kits are platform pa
   "texts",
   "transcribe",
   "gloss",                         # interlinear glossing
+  "interlinear",                   # the whole text as interlinear glossed text, to read through
+  "wordtypes",                     # words to gloss: each unanalysed word form analysed once for all its uses; not placed
+  "notes",                         # every note on sentences and entries, the questions for the next session; not placed
+  "topics",                        # sentences filed under grammar topics, copied as numbered examples; not placed
   "lexicon",
   "elicit",
   "search",
   "concordance",                   # every occurrence in context (keyword in the middle)
   "frequencies",                   # how often each word occurs; not placed, opened from Settings or Ctrl+K
+  "sentence",                      # one sentence's tags and dependency tree; not placed, opened from Settings or Ctrl+K
   "collocates",                    # which words keep company with a word; not placed either
+  "similar",                       # the words used in the same contexts as a word; not placed either
+  "collexemes",                    # the words a construction (a CQP query) attracts into one slot; not placed
+  "wordsketch",                    # a lemma's grammatical company from the dependency trees; not placed
+  "wordorder",                     # WALS word orders counted in the parsed sentences; not placed
+  "sentences",                     # prompts worked through one by one, each answer a sentence with its prompt as translation; not placed
+  "soundchanges",                  # ordered sound-change rules run over the lexicon or a word list; not placed
+  "compare",                       # the project's concept-list answers beside other languages' word lists; not placed
   "keywords",                      # which words set a text apart; not placed either
+  "checks",                        # glosses to tidy: a morph glossed more than one way; not placed either
+  "vowels",                        # vowel space: F1 against F2 per segment; not placed either
+  "contours",                      # pitch contours per segment, time-normalized, for tone and intonation; not placed either
+  "durations",                     # how long each label's segments last, with a comparison of two; not placed either
+  "agreement",                     # two tracks of a text compared: inter-annotator agreement; not placed either
+  "turns",                         # how quickly speakers take the floor from each other; not placed either
+  "sessions",                      # the fieldwork log: each sitting's date, place, method, people and notes; not placed either
+  "sounds",                        # the sound inventory on the IPA chart; not placed either
+  "signs",                         # a script's signs: how many, where in the word, which follow which; not placed either
+  "facsimile",                     # page images of a text (notebooks, archival documents) with where each line stands; not placed either
+  "typology",                      # Grambank's grammar features for the language, beside its relatives; not placed either
+  "progress",                      # how far the documentation has come, for reports; not placed either
+  "affixes",                       # affixes and clitics in their slots, read from the glossed words; not placed either
+  "orthography",                   # a track in another spelling (IPA) by an orthography profile; not placed either
   "assist",                        # speech assist: machine phone transcription
   "people",                        # speakers and what each agreed to (optional)
 ]
@@ -57,8 +83,9 @@ panels = [
   { panel = "conflicts", place = "tab", of = "lexicon" },
   { panel = "transcribe", place = "below", of = "timeline", height = 300 },
   { panel = "gloss", place = "right", of = "transcribe", width = 460 },
+  { panel = "interlinear", place = "tab", of = "gloss" },
 ]
-active = ["texts", "timeline"]     # tabs brought to the front, in order
+active = ["gloss", "texts", "timeline"]     # tabs brought to the front, in order
 
 [wug]                              # the kit's mascot, in the top bar and empty panels
 body = "#f08060"                   # coral; colours are "#" and six hex digits

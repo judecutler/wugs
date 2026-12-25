@@ -18,7 +18,7 @@
 //! session thread (about a second per 20k words in a debug build); typed
 //! tables (SCROLLS.md §2) are the fix once corpora grow.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use wugs_core::Project;
 
@@ -38,6 +38,10 @@ pub enum Kind {
     Translation,
     /// Words with a morph linked to this sense (the query is the sense's id): a lexicon entry's occurrences.
     Sense,
+    /// Lemmas (CoNLL-U, or a glossed word's root entry): counted by Frequencies, found with a CQP query.
+    Lemma,
+    /// Part-of-speech tags (UPOS): counted by Frequencies, found with a CQP query.
+    Tag,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,9 +57,14 @@ pub struct Hit {
     pub words: Vec<String>,
     /// Which word holds the match.
     pub at: usize,
+    /// How many words the match covers from `at` (a phrase or a CQP query; else 1).
+    pub len: usize,
     /// For a morph or gloss match: the word's morphs and their glosses, as the Gloss panel writes them.
     pub breakdown: Option<String>,
     pub glosses: Option<String>,
+    /// For a CQP query: each word's tag (UPOS, else XPOS; empty when it has none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -105,7 +114,7 @@ pub(crate) fn bare(surface: &str) -> &str {
 const MARK: [(&str, &str, &str); 5] = [("prefix", "", "-"), ("suffix", "-", ""), ("infix", "<", ">"), ("clitic", "=", ""), ("reduplication", "", "~")];
 
 /// Morphs joined at their markers, as the Leipzig word line writes them.
-fn joined(parts: &[(String, String)]) -> String {
+pub(crate) fn joined(parts: &[(String, String)]) -> String {
     let mut out = String::new();
     for (text, kind) in parts {
         let (before, after) = MARK.iter().find(|m| m.0 == kind).map(|m| (m.1, m.2)).unwrap_or(("", ""));
@@ -124,22 +133,7 @@ fn joined(parts: &[(String, String)]) -> String {
 /// association tier with no role. Transcription: no role or `transcription`,
 /// time-aligned or untyped. Live tiers only.
 pub(crate) fn corpus_tiers(p: &Project) -> Result<(Vec<String>, Vec<String>), String> {
-    let mut translation_tiers = Vec::new();
-    let mut transcription_tiers = Vec::new();
-    for t in p.proj.entities_of_kind("tier")? {
-        let role = p.proj.field_str(&t, "role")?;
-        let origin = p.proj.field_str(&t, "origin")?;
-        let tier_kind = p.proj.field_str(&t, "kind")?;
-        let translation = role.as_deref() == Some("translation")
-            || origin.as_deref() == Some(wugs_flex::flextext::TIER_FREE)
-            || (role.is_none() && tier_kind.as_deref() == Some("symbolic-association"));
-        if translation {
-            translation_tiers.push(t);
-        } else if matches!(role.as_deref(), None | Some("transcription")) && matches!(tier_kind.as_deref(), None | Some("time-aligned")) {
-            transcription_tiers.push(t);
-        }
-    }
-    Ok((translation_tiers, transcription_tiers))
+    wugs_cldf::corpus_tiers(p)
 }
 
 /// One segment as the corpus tools read it.
@@ -160,12 +154,119 @@ pub(crate) struct CorpusSegment {
 pub(crate) fn tests_word_counts(session: &mut Session) -> Vec<usize> {
     let p = project(session).unwrap();
     let mut out = Vec::new();
-    each_segment(p, Read::Words, None, |seg| {
+    each_segment(p, Read::Words, &Scope::all(), |seg| {
         out.push(seg.words.iter().filter(|w| !wugs_model::fold_key(&p.proj.nfc(w)).is_empty()).count());
         Ok(())
     })
     .unwrap();
     out
+}
+
+/// A part of the corpus a tool may read: texts whose metadata `key` (made
+/// with `metadata::key_of`) is exactly `value`, and/or only the segments of
+/// one track (`tier`: a speaker's track, as CHAT files have one per
+/// speaker). An empty key picks no texts by detail.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Where {
+    pub key: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    /// `key` and `value` name a detail of the tracks' speakers (People
+    /// panel) rather than of the texts: the tracks whose speaker has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub speaker: bool,
+}
+
+impl Where {
+    /// Texts whose detail `key` is `value`.
+    pub fn detail(key: &str, value: &str) -> Where {
+        Where { key: key.into(), value: value.into(), ..Where::default() }
+    }
+}
+
+/// Which texts a corpus tool reads: one text, the texts a detail picks,
+/// both together, or (neither) every text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scope {
+    pub text: Option<String>,
+    pub r#where: Option<Where>,
+}
+
+impl Scope {
+    pub fn all() -> Scope {
+        Scope::default()
+    }
+
+    pub fn text(id: &str) -> Scope {
+        Scope { text: Some(id.to_string()), r#where: None }
+    }
+
+    pub fn of(text: Option<String>, r#where: Option<Where>) -> Scope {
+        Scope { text: text.filter(|t| !t.is_empty()), r#where }
+    }
+
+    /// Whether it reads every text.
+    pub fn is_all(&self) -> bool {
+        self.text.is_none() && self.r#where.is_none()
+    }
+
+    /// The texts it keeps, worked out once: None keeps every text.
+    /// The tracks it keeps: the one it names, or those whose speaker has
+    /// the detail it names; None keeps every track.
+    pub(crate) fn tiers(&self, p: &Project) -> Result<Option<std::collections::HashSet<String>>, String> {
+        let Some(w) = self.r#where.as_ref() else { return Ok(None) };
+        if let Some(t) = &w.tier {
+            return Ok(Some(std::iter::once(t.clone()).collect()));
+        }
+        if !w.speaker {
+            return Ok(None);
+        }
+        let key = wugs_core::metadata::key_of(&w.key).ok_or_else(|| format!("«{}» is not a detail's name", w.key))?;
+        let value = p.proj.nfc(w.value.trim());
+        let mut out = std::collections::HashSet::new();
+        for t in p.proj.entities_of_kind("tier")? {
+            let Some(person) = p.proj.field_text(&t, "speaker")? else { continue };
+            if p.person_details(&person)?.iter().any(|(k, v)| *k == key && p.proj.nfc(v.trim()) == value) {
+                out.insert(t);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    pub(crate) fn picked(&self, p: &Project) -> Result<Option<std::collections::HashSet<String>>, String> {
+        let Some(w) = self.r#where.as_ref().filter(|w| !w.key.is_empty() && !w.speaker) else { return Ok(None) };
+        let key = wugs_core::metadata::key_of(&w.key).ok_or_else(|| format!("«{}» is not a detail's name", w.key))?;
+        let value = p.proj.nfc(w.value.trim());
+        let mut out = std::collections::HashSet::new();
+        for t in p.proj.entities_of_kind("text")? {
+            if self.text.as_ref().is_some_and(|only| *only != t) {
+                continue;
+            }
+            if p.proj.field_str(&t, &format!("{}{key}", wugs_core::metadata::PREFIX))?.map(|v| p.proj.nfc(&v)) == Some(value.clone()) {
+                out.insert(t);
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// Whether a segment of `text` on `tier` is inside, worked out once.
+    pub(crate) fn member(&self, p: &Project) -> Result<Member, String> {
+        Ok(Member { text: self.text.clone(), picked: self.picked(p)?, tiers: self.tiers(p)? })
+    }
+}
+
+/// A scope's test for one segment (`Scope::member`).
+pub(crate) struct Member {
+    text: Option<String>,
+    picked: Option<std::collections::HashSet<String>>,
+    tiers: Option<std::collections::HashSet<String>>,
+}
+
+impl Member {
+    pub(crate) fn has(&self, text: &str, tier: &str) -> bool {
+        self.text.as_deref().is_none_or(|t| t == text) && self.picked.as_ref().is_none_or(|set| set.contains(text)) && self.tiers.as_ref().is_none_or(|set| set.contains(tier))
+    }
 }
 
 /// What a corpus reader needs from each segment.
@@ -184,24 +285,31 @@ impl Read {
         match kind {
             Kind::Word => Read::Words,
             Kind::Translation => Read::Translations,
-            Kind::Morph | Kind::Gloss | Kind::Sense => Read::Analyses,
+            Kind::Morph | Kind::Gloss | Kind::Sense | Kind::Lemma | Kind::Tag => Read::Analyses,
         }
     }
 }
 
 /// Calls `visit` with every segment on a transcription tier (or, for
 /// `Read::Translations`, a translation tier), text by text in order (text id,
-/// then segment `pos`); `only_text` keeps one text. Words and translations
+/// then segment `pos`), within `scope`. Words and translations
 /// come from the projection's corpus index (`each_corpus_segment`), which
 /// splits words the same way; `Read::Analyses` also reads each segment's
 /// tokens from the entity tables.
 pub(crate) fn each_segment(
     p: &Project,
     read: Read,
-    only_text: Option<&str>,
+    scope: &Scope,
     mut visit: impl FnMut(&CorpusSegment) -> Result<(), String>,
 ) -> Result<(), String> {
-    let (translation_tiers, transcription_tiers) = corpus_tiers(p)?;
+    let only_text = scope.text.as_deref();
+    let picked = scope.picked(p)?;
+    let keeps = |text: &str| picked.as_ref().is_none_or(|set| set.contains(text));
+    let (mut translation_tiers, mut transcription_tiers) = corpus_tiers(p)?;
+    if let Some(only) = scope.tiers(p)? {
+        translation_tiers.retain(|t| only.contains(t));
+        transcription_tiers.retain(|t| only.contains(t));
+    }
     let mut titles: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut title_of = |text: &str| -> Result<String, String> {
         if let Some(t) = titles.get(text) {
@@ -214,12 +322,15 @@ pub(crate) fn each_segment(
     if read != Read::Analyses {
         let tiers = if read == Read::Translations { &translation_tiers } else { &transcription_tiers };
         return p.proj.each_corpus_segment(tiers, only_text, read == Read::Translations, |seg, text, tier, words| {
+            if !keeps(text) {
+                return Ok(());
+            }
             let title = title_of(text)?;
             visit(&CorpusSegment { text: text.to_string(), title, id: seg.to_string(), tier: tier.to_string(), tokens: Vec::new(), words: words.to_vec() })
         });
     }
     for text in p.proj.entities_of_kind("text")? {
-        if only_text.is_some_and(|t| t != text) {
+        if only_text.is_some_and(|t| t != text) || !keeps(&text) {
             continue;
         }
         let title = title_of(&text)?;
@@ -231,7 +342,7 @@ pub(crate) fn each_segment(
             let content = p.proj.field_str(&seg, "content")?.unwrap_or_default();
             let mut tokens: Vec<String> = p.proj.members(&seg)?;
             // FLEx keeps punctuation as tokens of their own; they are not words.
-            tokens.retain(|t| p.proj.field_str(t, "x.flex.kind").ok().flatten().as_deref() != Some("punct"));
+            tokens.retain(|t| !p.proj.is_punct_token(t));
             let words: Vec<String> = if tokens.is_empty() {
                 words_of(&content)
             } else {
@@ -252,6 +363,73 @@ pub(crate) struct CorpusMorph {
     pub sense: Option<String>,
 }
 
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Track {
+    pub id: String,
+    pub name: String,
+}
+
+/// The live transcription tracks, by name: what a corpus tool can be
+/// narrowed to (one speaker's track).
+/// Each transcription track with a speaker, and that speaker's details:
+/// for grouping concordance lines by a speaker's sex, age or village.
+pub fn track_speakers(session: &mut Session) -> Result<Vec<(String, Vec<(String, String)>)>, String> {
+    let p = project(session)?;
+    let (_, transcription) = corpus_tiers(p)?;
+    let mut out = Vec::new();
+    for t in transcription {
+        let Some(person) = p.proj.field_text(&t, "speaker")? else { continue };
+        if p.proj.is_tombstoned(&person)? {
+            continue;
+        }
+        out.push((t, p.person_details(&person)?));
+    }
+    Ok(out)
+}
+
+/// The details of the people who speak on transcription tracks, each value
+/// with how many tracks it picks: for the scope pickers' "Speakers by detail".
+pub fn speaker_values(session: &mut Session) -> Result<Vec<(String, Vec<(String, usize)>)>, String> {
+    let p = project(session)?;
+    let (_, transcription) = corpus_tiers(p)?;
+    let mut by_key: std::collections::BTreeMap<String, std::collections::BTreeMap<String, usize>> = Default::default();
+    for t in transcription {
+        let Some(person) = p.proj.field_text(&t, "speaker")? else { continue };
+        if p.proj.is_tombstoned(&t)? || p.proj.is_tombstoned(&person)? {
+            continue;
+        }
+        for (k, v) in p.person_details(&person)? {
+            let v = v.trim().to_string();
+            if !v.is_empty() {
+                *by_key.entry(k).or_default().entry(v).or_default() += 1;
+            }
+        }
+    }
+    Ok(by_key
+        .into_iter()
+        .map(|(k, vals)| {
+            let mut v: Vec<(String, usize)> = vals.into_iter().collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            (k, v)
+        })
+        .collect())
+}
+
+pub fn tracks(session: &mut Session) -> Result<Vec<Track>, String> {
+    let p = project(session)?;
+    let (_, transcription) = corpus_tiers(p)?;
+    let mut out = Vec::new();
+    for t in transcription {
+        if p.proj.is_tombstoned(&t)? {
+            continue;
+        }
+        out.push(Track { name: p.proj.field_str(&t, "name")?.unwrap_or_default(), id: t });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
 pub(crate) fn morphs_of(p: &Project, token: &str) -> Result<Vec<CorpusMorph>, String> {
     let mut out = Vec::new();
     for m in p.proj.members(token)? {
@@ -266,7 +444,7 @@ pub(crate) fn morphs_of(p: &Project, token: &str) -> Result<Vec<CorpusMorph>, St
 }
 
 pub fn concordance(session: &mut Session, query: &str, kind: Kind) -> Result<Concordance, String> {
-    concordance_in(session, query, kind, Match::Glob, None)
+    concordance_in(session, query, kind, Match::Glob, &Scope::all())
 }
 
 /// How a query meets an item: as a pattern (`*`, `?`), or exactly (a row
@@ -279,8 +457,26 @@ pub enum Match {
     Exact,
 }
 
-pub fn concordance_in(session: &mut Session, query: &str, kind: Kind, how: Match, only_text: Option<&str>) -> Result<Concordance, String> {
-    let p = project(session)?;
+/// One match in a segment: the word it starts at, how many words it covers,
+/// and for morphs and glosses the word's breakdown and glosses.
+pub(crate) struct Found {
+    pub at: usize,
+    pub len: usize,
+    pub breakdown: Option<String>,
+    pub glosses: Option<String>,
+}
+
+/// Calls `on` with every segment in `scope` the kind reads, in corpus order,
+/// and the matches of `query` in it (none for most segments), so the
+/// Concordance and the dispersion plot meet items by one rule.
+pub(crate) fn scan(
+    p: &Project,
+    query: &str,
+    kind: Kind,
+    how: Match,
+    scope: &Scope,
+    mut on: impl FnMut(&CorpusSegment, Vec<Found>) -> Result<(), String>,
+) -> Result<(), String> {
     let meets = |pattern: &[char], item: &[char]| if how == Match::Exact { pattern == item } else { glob(pattern, item) };
     let key = |s: &str| wugs_model::fold_key(&p.proj.nfc(s)).chars().collect::<Vec<char>>();
     // Morphs and glosses meet without their edge markers, on both sides.
@@ -289,6 +485,7 @@ pub fn concordance_in(session: &mut Session, query: &str, kind: Kind, how: Match
         Kind::Morph | Kind::Gloss => bare_key(query.trim()),
         Kind::Word | Kind::Translation => key(query.trim()),
         Kind::Sense => query.trim().chars().collect(),
+        Kind::Lemma | Kind::Tag => return Err("lemmas and tags are found with a CQP query".into()),
     };
     let phrase: Vec<Vec<char>> = if how == Match::Exact && matches!(kind, Kind::Word | Kind::Translation) && query.split_whitespace().count() > 1 {
         query.split_whitespace().map(key).filter(|k| !k.is_empty()).collect()
@@ -296,25 +493,25 @@ pub fn concordance_in(session: &mut Session, query: &str, kind: Kind, how: Match
         Vec::new()
     };
     if pattern.is_empty() || (how == Match::Glob && pattern.iter().all(|c| *c == '*')) {
-        return Ok(Concordance { hits: Vec::new(), total: 0 });
+        return Ok(());
     }
-    let mut hits = Vec::new();
-    let mut total = 0usize;
-    each_segment(p, Read::of(kind), only_text, |seg| {
-        let mut found: Vec<(usize, Option<String>, Option<String>)> = Vec::new();
+    let len = if phrase.is_empty() { 1 } else { phrase.len() };
+    each_segment(p, Read::of(kind), scope, |seg| {
+        let mut found: Vec<Found> = Vec::new();
+        let hit = |at: usize| Found { at, len, breakdown: None, glosses: None };
         match kind {
             Kind::Word | Kind::Translation if !phrase.is_empty() => {
                 let words: Vec<(usize, Vec<char>)> = seg.words.iter().enumerate().map(|(i, w)| (i, key(w))).filter(|(_, k)| !k.is_empty()).collect();
                 for run in words.windows(phrase.len()) {
                     if run.iter().zip(&phrase).all(|((_, k), q)| k == q) {
-                        found.push((run[0].0, None, None));
+                        found.push(hit(run[0].0));
                     }
                 }
             }
             Kind::Word | Kind::Translation => {
                 for (i, w) in seg.words.iter().enumerate() {
                     if meets(&pattern, &key(w)) {
-                        found.push((i, None, None));
+                        found.push(hit(i));
                     }
                 }
             }
@@ -334,12 +531,22 @@ pub fn concordance_in(session: &mut Session, query: &str, kind: Kind, how: Match
                         morphs.push((bare(&m.surface).to_string(), m.kind));
                     }
                     if matched {
-                        found.push((i, Some(joined(&morphs)), Some(joined(&glosses))));
+                        found.push(Found { at: i, len: 1, breakdown: Some(joined(&morphs)), glosses: Some(joined(&glosses)) });
                     }
                 }
             }
+            Kind::Lemma | Kind::Tag => unreachable!("refused above"),
         }
-        for (at, breakdown, glosses) in found {
+        on(seg, found)
+    })
+}
+
+pub fn concordance_in(session: &mut Session, query: &str, kind: Kind, how: Match, scope: &Scope) -> Result<Concordance, String> {
+    let p = project(session)?;
+    let mut hits = Vec::new();
+    let mut total = 0usize;
+    scan(p, query, kind, how, scope, |seg, found| {
+        for f in found {
             total += 1;
             if hits.len() < LIMIT {
                 hits.push(Hit {
@@ -350,9 +557,11 @@ pub fn concordance_in(session: &mut Session, query: &str, kind: Kind, how: Match
                     start_ms: p.proj.field_num(&seg.id, "start")?,
                     end_ms: p.proj.field_num(&seg.id, "end")?,
                     words: seg.words.clone(),
-                    at,
-                    breakdown,
-                    glosses,
+                    at: f.at,
+                    len: f.len,
+                    breakdown: f.breakdown,
+                    glosses: f.glosses,
+                    tags: None,
                 });
             }
         }
@@ -404,9 +613,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut session: Session = None;
         crate::sample::open_sample(&mut session, &dir, "tester").unwrap();
-        let w = concordance(&mut session, "KESI", Kind::Word).unwrap();
+        crate::sample::add_morphology(&mut session).unwrap();
+        let w = concordance(&mut session, "FAɪV", Kind::Word).unwrap();
         assert_eq!(w.total, 1);
-        assert_eq!(w.hits[0].words[w.hits[0].at], "kesi");
+        assert_eq!(w.hits[0].words[w.hits[0].at], "faɪv");
         let m = concordance(&mut session, "kani", Kind::Morph).unwrap();
         assert_eq!(m.total, 1);
         // With or without the marker, a morph meets.
@@ -417,8 +627,8 @@ mod tests {
         assert_eq!(m.hits[0].breakdown.as_deref(), Some("ni-kani"));
         assert_eq!(m.hits[0].glosses.as_deref(), Some("1SG-count"));
         assert_eq!(concordance(&mut session, "foc", Kind::Gloss).unwrap().total, 1);
-        // two, three, ten
-        assert_eq!(concordance(&mut session, "t*", Kind::Translation).unwrap().total, 3);
+        // two, three, to, ten
+        assert_eq!(concordance(&mut session, "t*", Kind::Translation).unwrap().total, 4);
         assert_eq!(concordance(&mut session, "*", Kind::Word).unwrap().total, 0);
         // A lexicon entry's occurrences: the words whose morphs link to its sense.
         let p = project(&mut session).unwrap();
@@ -435,5 +645,33 @@ mod tests {
         let g = |p: &str, t: &str| glob(&wugs_model::fold_key(p).chars().collect::<Vec<_>>(), &wugs_model::fold_key(t).chars().collect::<Vec<_>>());
         assert!(g("istanbul", "İstanbul"));
         assert!(g("ışık", "Işık"));
+    }
+
+    #[test]
+    fn a_speakers_detail_picks_their_tracks() {
+        let dir = std::env::temp_dir().join(format!("wugs-cc-speaker-{}", wugs_model::ulid()));
+        let mut s: Session = None;
+        crate::sample::open_sample(&mut s, &dir, "tester").unwrap();
+        let p = project(&mut s).unwrap();
+        let person = p.add_named_person("Jude", &[]).unwrap();
+        p.set_person_detail(&person, "sex", "female").unwrap();
+        let utt = crate::session::utterance_tier(p).unwrap();
+        p.set_tier_speaker(&utt, Some(&person)).unwrap();
+        let count = |s: &mut Session, value: &str| {
+            let scope = Scope::of(None, Some(Where { key: "sex".into(), value: value.into(), speaker: true, ..Where::default() }));
+            let mut n = 0;
+            each_segment(project(s).unwrap(), Read::Words, &scope, |seg| {
+                n += seg.words.len();
+                Ok(())
+            })
+            .unwrap();
+            n
+        };
+        assert!(count(&mut s, "female") > 0, "her track's words");
+        assert_eq!(count(&mut s, "male"), 0, "no male speaker");
+        assert_eq!(speaker_values(&mut s).unwrap(), vec![("sex".to_string(), vec![("female".to_string(), 1)])]);
+        let tracks = track_speakers(&mut s).unwrap();
+        assert_eq!((tracks.len(), tracks[0].1.clone()), (1, vec![("sex".to_string(), "female".to_string())]));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -9,12 +9,15 @@
       <form lang="tr-x-ipa"><text>cœˈpec</text></form>
     </lexical-unit>
     <citation><form lang="tr"><text>köpek</text></form></citation>
+    <pronunciation><form lang="tr-fonipa"><text>cœˈpec</text></form><media href="köpek.wav"/></pronunciation>
+    <pronunciation dateModified="2024-05-02T08:30:00Z"><media href="köpek-2.wav"/></pronunciation>
     <sense id="köpek_s1" guid="6f1a0001-0000-4000-8000-0000000000a1">
       <grammatical-info value="Noun"/>
       <gloss lang="en"><text>dog</text></gloss>
       <gloss lang="de"><text>Hund</text></gloss>
       <definition><form lang="en"><text>a domesticated <span lang="la">Canis</span> animal</text><annotation name="status" value="checked"/></form></definition>
-      <example><form lang="tr"><text>Köpek havladı.</text></form></example>
+      <example source="Notebook 2, p. 14"><form lang="tr"><text>Köpek havladı.</text></form><translation type="Free translation"><form lang="en"><text>The dog barked.</text></form><form lang="de"><text>Der Hund bellte.</text></form></translation><note><form lang="en"><text>elicited</text></form></note></example>
+      <example><form lang="tr"><text>Köpekler geldi.</text></form></example>
     </sense>
   </entry>
   <entry id="-ler_7b2c" guid="7b2c0002-0000-4000-8000-000000000002">
@@ -30,6 +33,7 @@
     <sense id="gel_s1" guid="8c3d0003-0000-4000-8000-0000000000a1">
       <grammatical-info value="Verb"/>
       <gloss lang="en"><text>come</text></gloss>
+      <relation type="Calendar" ref="köpek_6f1a"/>
     </sense>
   </entry>
   <entry id="-di_9d4e" guid="9d4e0004-0000-4000-8000-000000000004">
@@ -41,11 +45,13 @@
   <entry id="yüz_1" guid="ae5f0005-0000-4000-8000-000000000005" order="1">
     <lexical-unit><form lang="tr"><text>yüz</text></form></lexical-unit>
     <sense id="yüz1_s1"><gloss lang="en"><text>face</text></gloss></sense>
+    <relation type="Compare" ref="yüz_2" order="1"/>
   </entry>
   <entry id="yüz_2" guid="bf600006-0000-4000-8000-000000000006" order="2">
     <lexical-unit><form lang="tr"><text>yüz</text></form></lexical-unit>
     <sense id="yüz2_s1"><gloss lang="en"><text>hundred</text></gloss></sense>
     <sense id="yüz2_s2"><gloss lang="en"><text>swim</text></gloss></sense>
+    <relation type="Compare" ref="yüz_1"/>
     <note><form lang="en"><text>homograph of yüz 'face'</text></form></note>
   </entry>
 </lift>

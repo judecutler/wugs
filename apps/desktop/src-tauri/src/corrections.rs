@@ -43,8 +43,8 @@ pub struct Summary {
 }
 
 /// Guests never receive the people scope (sync shares only open scopes with them).
-const GUEST: &str = "This device is a guest, so it does not receive the project's consent records: a clip shown without a record may have one.";
-const ARRIVING: &str = "Some of the project's consent records are still arriving on this device: a clip shown without a record may have one.";
+pub(crate) const GUEST: &str = "This device is a guest, so it does not receive the project's consent records: a clip shown without a record may have one.";
+pub(crate) const ARRIVING: &str = "Some of the project's consent records are still arriving on this device: a clip shown without a record may have one.";
 
 /// One clip to cut and its lines in the folder's tables.
 #[derive(Debug, Clone)]
@@ -281,7 +281,7 @@ pub fn date_or_today(date: &str) -> String {
     if ok { date.to_string() } else { today() }
 }
 
-fn write_wav(path: &Path, audio: &[f32]) -> Result<(), String> {
+pub(crate) fn write_wav(path: &Path, audio: &[f32]) -> Result<(), String> {
     let data = (audio.len() * 2) as u32;
     let mut out = Vec::with_capacity(44 + audio.len() * 2);
     out.extend_from_slice(b"RIFF");
@@ -306,7 +306,11 @@ fn write_wav(path: &Path, audio: &[f32]) -> Result<(), String> {
 
 /// Today's date in UTC as `YYYY-MM-DD` (civil-from-days, Hinnant).
 pub fn today() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    date_of_secs(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64)
+}
+
+/// The calendar day (`YYYY-MM-DD`, proleptic Gregorian) of a moment in seconds since 1970.
+pub fn date_of_secs(secs: i64) -> String {
     let z = secs.div_euclid(86_400) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;

@@ -92,6 +92,7 @@ export const SHORTCUTS: { where: string; keys: [string, string][] }[] = [
       ["Shift+Z", "Fit the whole recording"],
       ["S", "Split the selected segment at the playhead"],
       ["M", "Merge the selected segment with the next"],
+      ["Enter (while playing)", "Tap to segment: the first press marks a start, each next press makes a segment up to it"],
       ["[ / ]", "Move the start edge 10 ms earlier / later"],
       ["Shift+[ / Shift+]", "Move the end edge 10 ms earlier / later"],
       ["Delete or Backspace", "Delete the selected segment (asks first)"],
@@ -108,12 +109,15 @@ export const SHORTCUTS: { where: string; keys: [string, string][] }[] = [
       ["Shift+Enter", "Save and go back"],
       ["Tab or Ctrl+Enter", "Play the segment again"],
       ["Escape", "Undo what you typed in this row"],
+      ["→ at the end", "Write the word offered beside the field"],
+      ["Ctrl+E", "Save and go to the next segment with nothing written"],
     ],
   },
   {
     where: "Gloss (in a field)",
     keys: [
       ["Enter", "Save the field (on an empty breakdown: accept the suggestion)"],
+      ["Ctrl+Shift+N", "Go to the next sentence with a word still to gloss"],
       ["Shift+Enter", "Save and go back a field"],
       ["Tab / Shift+Tab", "Next / previous field"],
       ["↑ / ↓", "Move through the lexicon suggestions"],

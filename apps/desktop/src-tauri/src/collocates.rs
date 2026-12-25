@@ -30,7 +30,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::concordance::{Read, each_segment, glob, Kind};
+use crate::concordance::{Read, Scope, each_segment, glob, Kind};
 use crate::session::{project, Session};
 
 #[derive(Debug, Serialize)]
@@ -47,6 +47,11 @@ pub struct CollocateRow {
     pub mutual_information: f64,
     pub log_dice: f64,
     pub t_score: f64,
+    /// ΔP (Gries 2013): how much being near the node raises the chance of
+    /// the collocate, and how much the collocate raises the chance of being
+    /// near the node. Directional, so the two can differ.
+    pub delta_p_node: f64,
+    pub delta_p_collocate: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -76,9 +81,22 @@ struct Tally {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn collocates(session: &mut Session, node: &str, kind: Kind, left: usize, right: usize, min_together: usize, text: Option<&str>) -> Result<Collocates, String> {
-    if !matches!(kind, Kind::Word | Kind::Translation) {
-        return Err("collocates are counted between words or translation words".into());
+pub fn collocates(session: &mut Session, node: &str, kind: Kind, left: usize, right: usize, min_together: usize, scope: &Scope) -> Result<Collocates, String> {
+    collocates_tagged(session, node, kind, left, right, min_together, scope, None)
+}
+
+/// Collocates, with `tag` (a UPOS tag) keeping only collocates written with
+/// that tag: the window still spans every word, but a collocate counts
+/// together and in the scope only where it is tagged so (a word as an ADJ),
+/// so the 2×2 table stays whole.
+#[allow(clippy::too_many_arguments)]
+pub fn collocates_tagged(session: &mut Session, node: &str, kind: Kind, left: usize, right: usize, min_together: usize, scope: &Scope, tag: Option<&str>) -> Result<Collocates, String> {
+    if !matches!(kind, Kind::Word | Kind::Translation | Kind::Lemma) {
+        return Err("collocates are counted between words, translation words or lemmas".into());
+    }
+    let tag = tag.map(str::trim).filter(|t| !t.is_empty()).map(str::to_uppercase);
+    if tag.is_some() && kind == Kind::Translation {
+        return Err("tags are on the transcriptions' words, so translation words cannot be picked by tag".into());
     }
     if left == 0 && right == 0 {
         return Err("the window needs at least one word on one side".into());
@@ -93,23 +111,42 @@ pub fn collocates(session: &mut Session, node: &str, kind: Kind, left: usize, ri
     let mut freq: HashMap<String, usize> = HashMap::new();
     let mut near: HashMap<String, Tally> = HashMap::new();
     let (mut tokens, mut nodes, mut slots) = (0usize, 0usize, 0usize);
-    each_segment(p, Read::of(kind), text, |seg| {
-        let words: Vec<(String, String)> = seg
-            .words
-            .iter()
-            .map(|w| {
-                let spelling = p.proj.nfc(w);
-                (wugs_model::fold_key(&spelling), spelling)
-            })
-            .filter(|(k, _)| !k.is_empty())
-            .collect();
-        tokens += words.len();
-        for (k, _) in &words {
-            *freq.entry(k.clone()).or_default() += 1;
+    each_segment(p, Read::of(kind), scope, |seg| {
+        // Lemmas as CQP reads them (punctuation left out); a word with no
+        // lemma keeps its place in the window but is counted on no side.
+        // Each word with its tag (empty when untagged or not asked for).
+        let words: Vec<Option<(String, String, String)>> = if kind == Kind::Lemma || tag.is_some() {
+            crate::cqp::tokens_of(p, &seg.id)?
+                .into_iter()
+                .filter(|t| t.upos != "PUNCT")
+                .map(|t| {
+                    let spelling = p.proj.nfc(if kind == Kind::Lemma { &t.lemma } else { &t.word });
+                    let k = wugs_model::fold_key(&spelling);
+                    (!k.is_empty()).then_some((k, spelling, t.upos))
+                })
+                .collect()
+        } else {
+            seg.words
+                .iter()
+                .map(|w| {
+                    let spelling = p.proj.nfc(w);
+                    (wugs_model::fold_key(&spelling), spelling, String::new())
+                })
+                .filter(|(k, _, _)| !k.is_empty())
+                .map(Some)
+                .collect()
+        };
+        let counts = |upos: &str| tag.as_deref().is_none_or(|t| t == upos);
+        for (k, _, upos) in words.iter().flatten() {
+            tokens += 1;
+            if counts(upos) {
+                *freq.entry(k.clone()).or_default() += 1;
+            }
         }
         // Each slot once, owned by the nearest node: (node index, distance).
         let mut owner: Vec<Option<(usize, usize)>> = vec![None; words.len()];
-        for (i, (k, _)) in words.iter().enumerate() {
+        for (i, w) in words.iter().enumerate() {
+            let Some((k, _, _)) = w else { continue };
             if !glob(&pattern, &k.chars().collect::<Vec<_>>()) {
                 continue;
             }
@@ -124,8 +161,11 @@ pub fn collocates(session: &mut Session, node: &str, kind: Kind, left: usize, ri
         }
         for (j, slot) in owner.iter().enumerate() {
             let Some((i, _)) = slot else { continue };
-            let (ck, spelling) = &words[j];
+            let Some((ck, spelling, upos)) = &words[j] else { continue };
             slots += 1;
+            if !counts(upos) {
+                continue;
+            }
             let t = near.entry(ck.clone()).or_default();
             t.together += 1;
             if j < *i {
@@ -151,12 +191,25 @@ pub fn collocates(session: &mut Session, node: &str, kind: Kind, left: usize, ri
             let expected = slots as f64 * f as f64 / tokens.max(1) as f64;
             let t_score = (t.together as f64 - expected) / (t.together as f64).sqrt();
             let item = t.spellings.iter().fold(None::<&(String, usize)>, |best, s| if best.is_none_or(|b| s.1 > b.1) { Some(s) } else { best }).map(|s| s.0.clone()).unwrap_or(key);
-            CollocateRow { item, together: t.together, left: t.left, right: t.right, freq: f, log_likelihood: ll, mutual_information: mi, log_dice, t_score }
+            let (delta_p_node, delta_p_collocate) = delta_p(t.together, slots, f, tokens);
+            CollocateRow { item, together: t.together, left: t.left, right: t.right, freq: f, log_likelihood: ll, mutual_information: mi, log_dice, t_score, delta_p_node, delta_p_collocate }
         })
         .collect();
     rows.sort_by(|a, b| b.log_likelihood.total_cmp(&a.log_likelihood).then(b.together.cmp(&a.together)).then(a.item.cmp(&b.item)));
     rows.truncate(LIMIT);
     Ok(Collocates { rows, node: nodes, tokens, types })
+}
+
+/// ΔP both ways from the same 2×2 table as `scores`: P(collocate | in a
+/// node's window) − P(collocate | elsewhere), and P(in a window | collocate)
+/// − P(in a window | another word).
+pub fn delta_p(o11: usize, window: usize, f: usize, n: usize) -> (f64, f64) {
+    let (o11, r1, c1, n) = (o11 as f64, window as f64, f as f64, n as f64);
+    let (o12, o21) = (r1 - o11, c1 - o11);
+    let r2 = n - r1;
+    let c2 = n - c1;
+    let ratio = |a: f64, b: f64| if b > 0.0 { a / b } else { 0.0 };
+    (ratio(o11, r1) - ratio(o21, r2), ratio(o11, c1) - ratio(o12, c2))
 }
 
 /// Log-likelihood (signed: negative when the pair is rarer than chance) and
@@ -210,30 +263,73 @@ mod tests {
             let at = 30_000.0 + i as f64 * 1000.0;
             crate::session::add_segment(&mut session, &text, None, Some(at), Some(at + 900.0), line).unwrap();
         }
-        let c = collocates(&mut session, "fox", Kind::Word, 1, 1, 1, None).unwrap();
+        let c = collocates(&mut session, "fox", Kind::Word, 1, 1, 1, &Scope::all()).unwrap();
         assert_eq!(c.node, 4);
         let old = c.rows.iter().find(|r| r.item.eq_ignore_ascii_case("old")).expect("old");
         assert_eq!((old.together, old.left, old.right), (3, 3, 0), "case folded, left only");
         assert_eq!(old.freq, 3);
         assert_eq!(c.rows[0].item.to_lowercase(), "old", "the strongest first");
         // A window never reaches into the next segment: «drank» never meets «the».
-        let two = collocates(&mut session, "drank", Kind::Word, 5, 5, 1, None).unwrap();
+        let two = collocates(&mut session, "drank", Kind::Word, 5, 5, 1, &Scope::all()).unwrap();
         assert!(two.rows.iter().all(|r| r.item != "ran" && r.item != "a"), "{:?}", two.rows.iter().map(|r| &r.item).collect::<Vec<_>>());
         // The minimum hides one-offs; patterns work.
-        assert!(collocates(&mut session, "fox", Kind::Word, 1, 1, 2, None).unwrap().rows.iter().all(|r| r.together >= 2));
-        assert_eq!(collocates(&mut session, "f?x", Kind::Word, 1, 1, 1, None).unwrap().node, 4);
-        assert_eq!(collocates(&mut session, "*", Kind::Word, 1, 1, 1, None).unwrap().node, 0);
-        assert!(collocates(&mut session, "fox", Kind::Word, 0, 0, 1, None).is_err());
-        assert!(collocates(&mut session, "fox", Kind::Gloss, 1, 1, 1, None).is_err());
+        assert!(collocates(&mut session, "fox", Kind::Word, 1, 1, 2, &Scope::all()).unwrap().rows.iter().all(|r| r.together >= 2));
+        assert_eq!(collocates(&mut session, "f?x", Kind::Word, 1, 1, 1, &Scope::all()).unwrap().node, 4);
+        assert_eq!(collocates(&mut session, "*", Kind::Word, 1, 1, 1, &Scope::all()).unwrap().node, 0);
+        assert!(collocates(&mut session, "fox", Kind::Word, 0, 0, 1, &Scope::all()).is_err());
+        assert!(collocates(&mut session, "fox", Kind::Gloss, 1, 1, 1, &Scope::all()).is_err());
         // Overlapping windows count each word once: «very» three times
         // before «good» puts «good» in the windows once, not three times.
         crate::session::add_segment(&mut session, &text, None, Some(40_000.0), Some(40_900.0), "very very very good").unwrap();
-        let v = collocates(&mut session, "very", Kind::Word, 3, 3, 1, None).unwrap();
+        let v = collocates(&mut session, "very", Kind::Word, 3, 3, 1, &Scope::all()).unwrap();
         let good = v.rows.iter().find(|r| r.item == "good").expect("good");
         assert_eq!((good.together, good.freq), (1, 1));
         let very = v.rows.iter().find(|r| r.item == "very").expect("very near very");
         assert!(very.together <= very.freq);
         assert!(v.rows.iter().all(|r| r.log_dice <= 14.0 && r.t_score.is_finite()));
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delta_p_runs_both_ways() {
+        // 10 window slots, the collocate 8 times in all, 6 of them in a window, 100 words.
+        let (node, coll) = delta_p(6, 10, 8, 100);
+        assert!((node - (6.0 / 10.0 - 2.0 / 90.0)).abs() < 1e-12);
+        assert!((coll - (6.0 / 8.0 - 4.0 / 92.0)).abs() < 1e-12);
+        assert_eq!(delta_p(0, 0, 0, 0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn lemmas_keep_company_across_their_forms() {
+        let dir = std::env::temp_dir().join(format!("wugs-coll-lemma-{}", wugs_model::ulid()));
+        let mut session: Session = None;
+        crate::session::create_project(&mut session, dir.to_str().unwrap(), "prs_Ana").unwrap();
+        let p = project(&mut session).unwrap();
+        let tier = crate::session::utterance_tier(p).unwrap();
+        let row = |i: usize, form: &str, lemma: &str, upos: &str| format!("{i}\t{form}\t{lemma}\t{upos}\t_\t_\t_\t_\t_\t_\n");
+        let ud = [
+            row(1, "dogs", "dog", "NOUN"), row(2, "bark", "bark", "VERB"), row(3, ".", ".", "PUNCT"), "\n".into(),
+            row(1, "The", "the", "DET"), row(2, "dog", "dog", "NOUN"), row(3, "barked", "bark", "VERB"), "\n".into(),
+            row(1, "a", "_", "DET"), row(2, "dog", "dog", "NOUN"), row(3, "sleeps", "sleep", "VERB"), "\n".into(),
+        ]
+        .concat();
+        wugs_conllu::import_conllu(p, &ud, "dogs", &tier).unwrap();
+        let c = collocates(&mut session, "dog", Kind::Lemma, 1, 1, 1, &Scope::all()).unwrap();
+        assert_eq!(c.node, 3);
+        assert_eq!(c.tokens, 7, "punctuation and the unlemmatised «a» are not counted");
+        let bark = c.rows.iter().find(|r| r.item == "bark").expect("bark");
+        assert_eq!((bark.together, bark.right, bark.freq), (2, 2, 2), "bark and barked under one lemma");
+        assert!(c.rows.iter().all(|r| r.item != "."));
+        // Only verbs keep company: the window still counts every word.
+        let v = collocates_tagged(&mut session, "dog*", Kind::Word, 1, 1, 1, &Scope::all(), Some("verb")).unwrap();
+        let mut items: Vec<&str> = v.rows.iter().map(|r| r.item.as_str()).collect();
+        items.sort();
+        assert_eq!(items, vec!["bark", "barked", "sleeps"]);
+        assert_eq!((v.node, v.tokens), (3, 8), "every word counts in the scope, «a» too");
+        let d = collocates_tagged(&mut session, "dog*", Kind::Word, 1, 1, 1, &Scope::all(), Some("DET")).unwrap();
+        assert_eq!(d.rows.iter().map(|r| r.item.as_str()).collect::<Vec<_>>().len(), 2, "The and a");
+        assert!(collocates_tagged(&mut session, "dog", Kind::Translation, 1, 1, 1, &Scope::all(), Some("NOUN")).is_err());
         drop(session);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -22,10 +22,10 @@ import { closedPanels, layoutKit, mountDock, offers, showPanel } from "./dock";
 import { setTabMode, tabMode } from "./dock-reveal";
 import type { DockviewApi } from "./dockview";
 import { h, wugArt } from "./dom";
-import { menuButton } from "./menu";
+import { menuButton, type MenuItem } from "./menu";
 import { wireVisits, type Visits } from "./wug-peek";
 import { setVisitsOn, visitsOn } from "./wug-visit";
-import { autoOpen, lastProject } from "./last-project";
+import { autoOpen, lastProject, recentProjects } from "./last-project";
 import { folderName, welcomeView } from "./welcome";
 import { onDevicesChange, relocationBanner, wireDeviceEvents } from "./panels/devices";
 import { isPanelId, PANELS, type PanelId } from "./panels/registry";
@@ -33,6 +33,8 @@ import { SHOW_PANEL } from "./panels/panel";
 import { attachDock, useKit } from "./kits/workspace";
 import { openFeedback } from "./feedback/form";
 import { hopInto, hopping } from "./help/hop";
+import { fileTutorial, tutorialFiled } from "./tutorial/logic";
+import { flyInto } from "./tutorial/fly";
 import { helpView } from "./help/view";
 import { helpPanelView, setHelpFeedback } from "./panels/help";
 import { openSettings } from "./settings/panel";
@@ -148,7 +150,8 @@ function renderTop() {
   const project = menuButton("Project", () => [
     { label: "Open another project…", run: () => void pickProject("open") },
     { label: "Create a project…", run: () => void pickProject("create") },
-    { label: "Open the sample project", run: () => void enterSample() },
+    { label: "Open the tutorial project", run: () => void enterSample() },
+    ...recentItems(),
   ]);
   // Settings (owner, 2026-11-12): one panel for how the workspace looks and
   // behaves and for updates, with themes and patterns shown, not named.
@@ -218,6 +221,7 @@ function renderTop() {
         "Find an action",
         h("kbd", { textContent: /Mac|iPhone|iPad/u.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl+K" }),
       ),
+      tutorialFiled(localStorage) ? null : tutorialButton(),
       project,
       settings,
       h("button", {
@@ -235,6 +239,26 @@ function renderTop() {
     ),
     ].filter((c) => c !== null),
   );
+}
+
+/** The first-run Tutorial button: opens the tutorial project and jumps into
+ * the Project menu, where it stays (`src/tutorial/`). */
+function tutorialButton(): HTMLElement {
+  const button = h("button", {
+    className: "menu-button tutorial-button",
+    textContent: "Tutorial",
+    title: "Open the tutorial project: a short recording already transcribed, glossed and in a dictionary, with a tour",
+    onclick: () => {
+      if (refuseProjectChange()) return;
+      const from = button.getBoundingClientRect();
+      const copy = button.cloneNode(true) as HTMLElement;
+      fileTutorial(localStorage);
+      renderTop();
+      flyInto(copy, from, () => top.querySelector(".project-menu"));
+      void enterSample();
+    },
+  });
+  return button;
 }
 
 /** Bring a panel to the front, opening it if it is closed. */
@@ -440,7 +464,7 @@ function shellCommands(): Command[] {
     ...PATTERNS.map((p) => ({ id: `pattern:${p.id}`, title: `Pattern: ${p.label}`, group: "Look", words: ["background", p.note], run: () => choosePattern(localStorage, p.id) })),
     { id: "project:open", title: "Open another project…", group: "Project", words: ["folder"], run: () => void pickProject("open") },
     { id: "project:create", title: "Create a project…", group: "Project", words: ["new"], run: () => void pickProject("create") },
-    { id: "project:sample", title: "Open the sample project", group: "Project", words: ["example", "demo", "try", "practice"], run: () => void enterSample() },
+    { id: "project:sample", title: "Open the tutorial project", group: "Project", words: ["tutorial", "sample", "example", "demo", "try", "practice"], run: () => void enterSample() },
     { id: "app:tour", title: "Take the tour", group: "Help", words: ["introduction", "guide", "start", "learn"], disabled: () => noProject() ?? (kit !== null && !kit.tools.includes("timeline") ? `The tour shows Tongues; ${kit.name} has no Timeline` : null), run: () => startTour((id) => showOrFocus(id as PanelId)) },
     { id: "app:updates", title: "Check for updates", group: "wugs", words: ["version", "upgrade"], run: () => void checkForUpdates(true) },
   ];
@@ -473,6 +497,10 @@ function renderWelcome() {
       create: () => void pickProject("create"),
       open: () => void pickProject("open"),
       sample: () => void enterSample(),
+      recent: recentProjects(localStorage)
+        .filter((p) => p !== last)
+        .slice(0, 4)
+        .map((path) => ({ label: folderName(path), title: path, run: () => openRecent(path) })),
       reopen:
         last === ""
           ? null
@@ -561,9 +589,13 @@ async function pickProject(mode: "open" | "create") {
   });
 }
 
-/** Open the sample project, show its text, and give the tour the first time. */
+/** Open the tutorial project, show its text, and give the tour the first time. */
 async function enterSample() {
   if (refuseProjectChange()) return;
+  if (!tutorialFiled(localStorage)) {
+    fileTutorial(localStorage);
+    renderTop();
+  }
   await attempt(async () => {
     await enterProject(await openSample({ researcher: researcher() }), false);
     const s = getState();
@@ -578,6 +610,25 @@ async function enterSample() {
     }
     if (!tourDone(localStorage)) window.setTimeout(() => startTour((id) => showOrFocus(id as PanelId)), 600);
   });
+}
+
+/** The Project menu's recent folders: every one but the project open now. */
+function recentItems(): MenuItem[] {
+  const s = getState();
+  const open = s.kind === "open" ? s.info.path : "";
+  const others = recentProjects(localStorage).filter((p) => p !== open);
+  if (others.length === 0) return [];
+  return ["separator", { heading: "Recent" }, ...others.map((path) => ({ label: folderName(path), note: path.replace(/[\\/]+$/u, "").replace(/[\\/][^\\/]*$/u, "") || path, run: () => void openRecent(path) }))];
+}
+
+/** Open a folder from the recent list, as Open a project folder would. */
+function openRecent(path: string): void {
+  if (refuseProjectChange()) return;
+  if (researcher() === "") {
+    showToast({ tone: "error", lines: ["Enter your researcher id first."] });
+    return;
+  }
+  void attempt(async () => enterProject(await openProject({ path, researcher: researcher() })));
 }
 
 async function reopenAs(path: string) {

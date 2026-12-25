@@ -6,6 +6,10 @@ pub const F_ORIGIN: &str = "origin";
 pub const F_LING_TYPE: &str = "x.elan.linguistic_type";
 pub const F_CONSTRAINTS: &str = "x.elan.constraints";
 pub const F_PARTICIPANT: &str = "x.elan.participant";
+/// A tier's ELAN language: its `LANG_REF` goes to the tier's `language`; the
+/// header's `<LANGUAGE>` label and definition (an ISO or Glottolog URL) are kept here.
+pub const F_LANG_LABEL: &str = "x.elan.lang-label";
+pub const F_LANG_DEF: &str = "x.elan.lang-def";
 pub const F_TIER_ORDER: &str = "x.elan.order";
 /// Tiers are project-scoped but TIER_ID is only unique within one file, so
 /// each imported tier records the text it came from.
@@ -14,6 +18,22 @@ pub const F_TIER_TEXT: &str = "x.elan.text";
 /// HEADER properties written by export and honoured by import.
 pub const PROP_TEXT: &str = "wugs.text";
 pub const PROP_TITLE: &str = "wugs.title";
+
+/// Linguistic types of the analysis tiers export writes from the glossing
+/// (words, morphs, glosses). They are derived from tokens and morphs, so
+/// import reads them as already in wugs, never as new tiers of segments.
+/// (Only these three: `wugs-association` and `wugs-subdivision` are the
+/// default types of ordinary tiers.)
+pub const TYPE_WORDS: &str = "wugs-words";
+pub const TYPE_MORPHS: &str = "wugs-morphs";
+pub const TYPE_GLOSSES: &str = "wugs-glosses";
+/// Other tiers on the words or morphs, written from `x.elan.<tier name>`
+/// fields an ELAN file's own glossing tiers left on them (`glossing.rs`).
+pub const TYPE_WORD_NOTES: &str = "wugs-word-notes";
+pub const TYPE_MORPH_NOTES: &str = "wugs-morph-notes";
+pub const ANALYSIS_TYPES: [&str; 5] = [TYPE_WORDS, TYPE_MORPHS, TYPE_GLOSSES, TYPE_WORD_NOTES, TYPE_MORPH_NOTES];
+/// The prefix of a word's or morph's field that an ELAN tier came from.
+pub const F_KEPT_TIER: &str = "x.elan.";
 
 pub const KIND_ALIGNED: &str = "time-aligned";
 pub const KIND_SUBDIVISION: &str = "symbolic-subdivision";

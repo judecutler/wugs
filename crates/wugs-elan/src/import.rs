@@ -49,6 +49,9 @@ pub struct ImportReport {
     pub tiers_skipped: usize,
     pub segments_created: usize,
     pub segments_skipped: usize,
+    /// Words, morphs and glosses tiers a wugs export wrote from its own
+    /// glossing: read as already here, so they make no tiers or segments.
+    pub analysis_tiers_skipped: usize,
     pub commits: usize,
     pub findings: usize,
 }
@@ -57,6 +60,7 @@ struct EafDoc {
     key: String,
     title: Option<String>,
     tiers: Vec<TierIn>,
+    analysis_tiers: usize,
 }
 
 struct TierIn {
@@ -67,6 +71,8 @@ struct TierIn {
     kind: &'static str,
     parent: Option<String>,
     participant: Option<String>,
+    /// `LANG_REF`, with the header `<LANGUAGE>`'s label and definition.
+    lang: Option<(String, Option<String>, Option<String>)>,
     anns: Vec<AnnIn>,
 }
 
@@ -113,6 +119,7 @@ pub fn import_eaf(
         }
     };
     report.text = text.clone();
+    report.analysis_tiers_skipped = doc.analysis_tiers;
 
     let mut tier_ids = origin_map(project, "x.elan.text", &text, "tier")?;
     let mut seg_ids = origin_map(project, "text", &text, "segment")?;
@@ -137,10 +144,17 @@ pub fn import_eaf(
                 if let Some(p) = &tier.parent {
                     fields.push(("parent", Value::str(&tier_ids[p])));
                 }
+                let (lang, label, def) = match &tier.lang {
+                    Some((l, label, def)) => (Some(l.clone()), label.clone(), def.clone()),
+                    None => (None, None, None),
+                };
                 for (key, val) in [
                     (F_LING_TYPE, &tier.lt_ref),
                     (F_CONSTRAINTS, &tier.constraints),
                     (F_PARTICIPANT, &tier.participant),
+                    ("language", &lang),
+                    (F_LANG_LABEL, &label),
+                    (F_LANG_DEF, &def),
                 ] {
                     if let Some(v) = val {
                         fields.push((key, Value::str(v)));
@@ -230,7 +244,7 @@ fn origin_map(
     kind: &str,
 ) -> Result<HashMap<String, String>, String> {
     let mut out = HashMap::new();
-    for id in project.proj.children_by_ref(ref_field, text, kind)? {
+    for id in project.proj.children_by_ref_with_deleted(ref_field, text, kind)? {
         if let Some(origin) = project.proj.field_str(&id, F_ORIGIN)? {
             out.insert(origin, id);
         }
@@ -270,6 +284,7 @@ fn parse_eaf(input: &str) -> Result<EafDoc, ImportError> {
         }
     }
 
+    let languages: HashMap<&str, (Option<&str>, Option<&str>)> = root.children_named("LANGUAGE").filter_map(|l| Some((l.attr("LANG_ID")?, (l.attr("LANG_LABEL"), l.attr("LANG_DEF"))))).collect();
     let mut types: HashMap<&str, (bool, Option<&str>)> = HashMap::new();
     for lt in root.children_named("LINGUISTIC_TYPE") {
         types.insert(
@@ -287,9 +302,14 @@ fn parse_eaf(input: &str) -> Result<EafDoc, ImportError> {
     };
 
     let mut tiers = Vec::new();
+    let mut analysis_tiers = 0;
     for (order, t) in root.children_named("TIER").enumerate() {
         let id = req(t, "TIER_ID")?.to_string();
         let lt_ref = t.attr("LINGUISTIC_TYPE_REF");
+        if lt_ref.is_some_and(|r| ANALYSIS_TYPES.contains(&r)) {
+            analysis_tiers += 1;
+            continue;
+        }
         let (alignable, constraints) = lt_ref
             .and_then(|r| types.get(r).copied())
             .unwrap_or((true, None));
@@ -333,6 +353,10 @@ fn parse_eaf(input: &str) -> Result<EafDoc, ImportError> {
             kind: kind_for(alignable, constraints),
             parent: t.attr("PARENT_REF").map(str::to_string),
             participant: t.attr("PARTICIPANT").map(str::to_string),
+            lang: t.attr("LANG_REF").filter(|l| !l.trim().is_empty()).map(|l| {
+                let (label, def) = languages.get(l).copied().unwrap_or((None, None));
+                (l.to_string(), label.map(str::to_string), def.map(str::to_string))
+            }),
             anns,
         });
     }
@@ -361,6 +385,7 @@ fn parse_eaf(input: &str) -> Result<EafDoc, ImportError> {
         key,
         title: prop(PROP_TITLE),
         tiers: parents_first(tiers)?,
+        analysis_tiers,
     })
 }
 
