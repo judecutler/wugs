@@ -6,6 +6,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { errorText, soundWords, trackSources } from "../api";
 import { emptyState, h } from "../dom";
 import { forms } from "../gloss/tokenizer";
+import { aboveNote, echoes, echoesNote, echoesTsv, leaning, timesWords, type Echo, type Echoes } from "../glyphs/echoes";
 import { chanceWords, lengthNote, lengths, places, placesNote, placesTsv, standsOut, WHAT, WHERE, type Line, type What, type Where } from "../glyphs/lines";
 import type { SignMode } from "../glyphs/signs";
 import { provide } from "../palette/registry";
@@ -26,6 +27,9 @@ export const linesPanel: PanelDef = {
     let what: What = "words";
     let loaded: { tracks: { id: string; name: string; words: number }[]; lines: Line[] } | null = null;
     let problem: string | null = null;
+    // Worked out once per text and way of cutting signs, and only when asked for.
+    let showEchoes = false;
+    let echoed: { lines: Line[]; mode: SignMode; found: Echoes | null } | null = null;
     let key = "";
     let seq = 0;
 
@@ -99,6 +103,39 @@ export const linesPanel: PanelDef = {
         el.replaceChildren(bar, emptyState("Line positions", "No lines on this track yet. Transcribe or import a text with one line of writing in each segment."));
         return;
       }
+      const echo = h("details", { className: "ln-echoes", open: showEchoes }, h("summary", { textContent: "Words that echo the ones before them" }));
+      const drawEchoes = () => {
+        if (echoed?.lines !== l.lines || echoed.mode !== mode) echoed = { lines: l.lines, mode, found: echoes(l.lines, mode) };
+        const e = echoed.found;
+        const parts: HTMLElement[] = [h("p", { className: "note ln-echo-note", textContent: echoesNote(e) })];
+        if (e !== null) {
+          const num = (x: Echo) => h("td", { className: `num ln-${leaning(x)}`, textContent: timesWords(x), title: `${x.seen.toLocaleString()} seen, ${x.expected.toFixed(1)} in any order` });
+          const line = (name: string, same: Echo, near: Echo) => h("tr", {}, h("td", { textContent: name }), num(same), num(near));
+          const copyEchoes = h("button", { type: "button", className: "ln-echo-copy", textContent: "Copy these numbers" });
+          copyEchoes.onclick = () =>
+            void writeText(echoesTsv(e)).then(
+              () => showToast({ tone: "info", lines: ["The numbers were copied."] }),
+              (err) => showToast({ tone: "error", lines: [errorText(err)] }),
+            );
+          parts.push(
+            h(
+              "table",
+              { className: "fq-table ln-table ln-echo-table" },
+              h("thead", {}, h("tr", {}, ...["Compared with", "Same word", "One sign apart"].map((t) => h("th", { scope: "col", textContent: t })))),
+              h("tbody", {}, ...e.same.map((s, i) => line(s.at === 1 ? "the next word" : `${s.at} words on`, s, e.near[i]!)), ...(e.above === null ? [] : [line("the word above", e.above.same, e.above.near)])),
+            ),
+            h("p", { className: "note", textContent: `1× is what the same words give in any order. ${aboveNote(e)}` }),
+            copyEchoes,
+          );
+        }
+        echo.replaceChildren(echo.firstElementChild!, ...parts);
+      };
+      if (showEchoes) drawEchoes();
+      echo.ontoggle = () => {
+        if (echo.open === showEchoes) return;
+        showEchoes = echo.open;
+        if (showEchoes) drawEchoes();
+      };
       const cell = (item: string) => {
         const b = h("button", { type: "button", className: "sd-sound sg-sign", textContent: item, title: "Its lines in the Concordance" });
         b.onclick = () => askConcordance(what === "words" ? item : what === "begin" ? `${item}*` : `*${item}`, "word", null, false);
@@ -121,6 +158,7 @@ export const linesPanel: PanelDef = {
         ...(long === "" ? [] : [h("p", { className: "note ln-length", textContent: long })]),
         ...(rows.length === 0 ? [] : [h("div", { className: "sd-scroll" }, table)]),
         ...(rows.length > SHOWN ? [h("p", { className: "note", textContent: `The first ${SHOWN} are shown; Copy table has all of them.` })] : []),
+        echo,
       );
     };
 

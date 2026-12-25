@@ -1199,6 +1199,15 @@ The **Line positions** panel (in Glyphs, a tab beside Signs; in Tongues, press *
 - The line above the list compares the length of words at both ends of a line. When a writer moves down because a word does not fit, long words begin lines and short ones end them, in any language. wugs says so when it sees that pattern. Take care then with a long word that begins lines, or a short one that ends them.
 - A line broken off at the edge does not show its real first or last word. Leave such lines out, or put them on a track of their own.
 
+#### Do words echo the ones before them?
+
+In a language, a word seldom follows itself. Someone who fills a page by copying and altering the words just written leaves the opposite: the same word, or one a sign apart, close by. This is one of the main questions about the Voynich manuscript. Open **Words that echo the ones before them** under the Line positions table to ask it of your text.
+
+- The table compares each word with the one 1 to 10 places on, and with the word above it on the page. **1×** is what the same words give in any order, **0.1×** a tenth of that. Shaded numbers are more than chance.
+- In 363 samples of the Universal Declaration of Human Rights, in nearly as many languages, a word follows itself at a median of 0.03×, and never past chance. Languages also keep this when their words are cut up, lose their vowels or are put in a simple cipher.
+- "More than chance" does not prove that a text is meaningless. Lists, counting, songs and spells repeat words too. "Fewer than chance" is what a language looks like, but does not prove one.
+- Copying from far back is easily missed: from the last 10 words it was always found, from the last 30 seldom.
+
 ### Find the word for "total" in accounts nobody can read
 
 Many of the oldest documents are accounts: names or goods with numbers, and at the end a total. The **Totals** panel (in Glyphs, a tab beside Signs; in Tongues, press **Ctrl+K** and choose **Show Totals**) looks for a word whose number is the sum of the list it stands with, again and again. This is how KU-RO was recognised in Linear A.

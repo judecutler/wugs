@@ -1778,6 +1778,10 @@ body::before {
 .fq-table.ln-table th, .fq-table.ln-table td { text-align: right; padding-right: 14px; }
 .fq-table.ln-table th:first-child, .fq-table.ln-table td:first-child { text-align: left; }
 .ln-table .ln-less td { color: var(--muted); }
+.ln-echoes { margin-top: 12px; }
+.ln-echoes summary { cursor: pointer; font-weight: 600; }
+.ln-table td.ln-more { background: var(--accent-soft); font-weight: 600; }
+.ln-table td.ln-fewer { color: var(--muted); }
 .fq-table.tt-table .tt-open td { text-align: left; }
 .tt-uses { margin: 0; padding-left: 18px; font-size: var(--text-sm); }
 .tt-uses .tt-miss { color: var(--muted); }
