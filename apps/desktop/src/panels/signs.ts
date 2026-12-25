@@ -8,6 +8,7 @@ import { emptyState, h } from "../dom";
 import { againstChance, chanceNote, sukhotin, sukhotinNote, type Chance, type Sukhotin } from "../glyphs/chance";
 import { gridNote, gridTsv, laidOut, maySyllabary, signGrid, type Grid } from "../glyphs/grid";
 import { alternations, entropy, placeShare, scriptNote, signPairs, signsTsv, signTable, type SignMode, type SignRow } from "../glyphs/signs";
+import { mayBeOne, pairWords, signVariants, variantsNote, variantsTsv, type Variants } from "../glyphs/variants";
 import { provide } from "../palette/registry";
 import { dataGeneration, getState, showToast } from "../store";
 import { askConcordance } from "./concordance";
@@ -25,7 +26,7 @@ export const signsPanel: PanelDef = {
     let problem: string | null = null;
     let key = "";
     // Two hundred shuffles of the corpus: worked out once per load and cut.
-    let worked: { of: unknown; mode: SignMode; chance: Chance | null; split: Sukhotin; grid: Grid | null } | null = null;
+    let worked: { of: unknown; mode: SignMode; chance: Chance | null; split: Sukhotin; grid: Grid | null; variants: Variants } | null = null;
     let seq = 0;
 
     const load = async () => {
@@ -104,8 +105,8 @@ export const signsPanel: PanelDef = {
       );
       const pairs = signPairs(l.words, mode, 40);
       const alts = alternations(l.words, mode, 30);
-      if (worked === null || worked.of !== l || worked.mode !== mode) worked = { of: l, mode, chance: againstChance(l.words, mode), split: sukhotin(l.words, mode), grid: maySyllabary(e.signs, mode) ? signGrid(l.words, mode) : null };
-      const { chance, split, grid } = worked;
+      if (worked === null || worked.of !== l || worked.mode !== mode) worked = { of: l, mode, chance: againstChance(l.words, mode), split: sukhotin(l.words, mode), grid: maySyllabary(e.signs, mode) ? signGrid(l.words, mode) : null, variants: signVariants(l.words, mode) };
+      const { chance, split, grid, variants } = worked;
       const alphabet = e.signs <= 45 && split.vowels.length > 0 && split.consonants.length > 0;
       const join = (a: string, b: string) => (mode === "pieces" ? `${a}-${b}` : `${a}${b}`);
       el.replaceChildren(
@@ -116,6 +117,8 @@ export const signsPanel: PanelDef = {
         h("h4", { className: "sd-h", textContent: "Signs in a row" }),
         h("p", { className: "note", textContent: "The commonest two signs written together inside a word: in a syllabary or a script with signs for sounds, these are the language's sound sequences; a pair that always comes together may be one unit." }),
         h("div", { className: "sd-list sg-pairs" }, ...pairs.map((p) => h("span", { className: "sd-shape", title: `${p.count.toLocaleString()} times` }, h("strong", { textContent: join(p.first, p.second) }), ` ${p.count.toLocaleString()}`))),
+        h("h4", { className: "sd-h", textContent: "One sign or two?" }),
+        ...variantsBlock(variants),
         h("h4", { className: "sd-h", textContent: "Vowels and consonants, if this is an alphabet" }),
         h("p", { className: "note sg-split-note", textContent: sukhotinNote(split, e.signs) }),
         ...(alphabet
@@ -134,6 +137,49 @@ export const signsPanel: PanelDef = {
         h("h4", { className: "sd-h", textContent: "A grid of signs, if this is a syllabary" }),
         ...gridBlock(grid),
       );
+    };
+
+    /** The two signs picked to compare; kept while the panel is open. */
+    let two: [string, string] = ["", ""];
+    /** Pairs that may be one sign written two ways, and any two the person asks about. */
+    const variantsBlock = (v: Variants): HTMLElement[] => {
+      const note = h("p", { className: "note sg-variants-note", textContent: variantsNote(v) });
+      if (v.pairs.length === 0) return [note];
+      const signs = [...new Set(v.pairs.flatMap((p) => [p.a, p.b]))].sort();
+      const top = v.pairs[0]!;
+      if (!two.every((s) => signs.includes(s))) two = [top.a, top.b];
+      const said = h("p", { className: "sg-two-said" });
+      said.setAttribute("role", "status");
+      const picks = [0, 1].map((i) => {
+        const s = h("select", { className: `sg-two sg-two-${i}` }, ...signs.map((x) => h("option", { value: x, textContent: x, selected: x === two[i] })));
+        s.setAttribute("aria-label", i === 0 ? "First sign" : "Second sign");
+        s.onchange = () => {
+          two[i] = s.value;
+          tell();
+        };
+        return s;
+      });
+      const tell = () => {
+        const p = v.pairs.find((x) => (x.a === two[0] && x.b === two[1]) || (x.a === two[1] && x.b === two[0]));
+        said.textContent = p === undefined ? "Pick two different signs." : pairWords(p);
+      };
+      tell();
+      const copy = h("button", { type: "button", className: "sg-variants-copy", textContent: "Copy every pair" });
+      copy.onclick = () =>
+        void writeText(variantsTsv(v)).then(
+          () => showToast({ tone: "info", lines: [`${v.pairs.length.toLocaleString()} pairs copied.`] }),
+          (err) => showToast({ tone: "error", lines: [errorText(err)] }),
+        );
+      const chips = v.pairs.filter(mayBeOne).slice(0, 40).map((p) => {
+        const b = h("button", { type: "button", className: "sd-shape sg-variant", textContent: `${p.a} ~ ${p.b}`, title: pairWords(p) });
+        b.onclick = () => {
+          two = [p.a, p.b];
+          picks.forEach((s, i) => (s.value = two[i]!));
+          tell();
+        };
+        return b;
+      });
+      return [note, ...(chips.length === 0 ? [] : [h("div", { className: "sd-list sg-variants" }, ...chips)]), h("div", { className: "cc-bar" }, h("span", { textContent: "Compare" }), picks[0]!, h("span", { textContent: "and" }), picks[1]!, copy), said];
     };
 
     /** Kober and Ventris's grid: a line per shared consonant, a column per shared vowel. */

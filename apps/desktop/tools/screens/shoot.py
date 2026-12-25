@@ -1405,6 +1405,12 @@ def main():
             run.shot("state-signs-grid", run.page.locator(".panel-signs"))
             if grid.locator("tbody tr").count() < 4 or grid.locator("thead th").count() < 4:
                 failures.append("Signs: the invented syllabary gave no grid")
+            sg.locator(".sg-two-0").scroll_into_view_if_needed()
+            sg.locator(".sg-two-0").select_option("ta")
+            sg.locator(".sg-two-1").select_option("ke")
+            run.shot("state-signs-two", run.page.locator(".panel-signs"))
+            if "keep different company" not in sg.locator(".sg-two-said").inner_text():
+                failures.append(f"Signs: ta and ke were not told apart: {sg.locator('.sg-two-said').inner_text()}")
             sg.locator(".sg-mode").select_option("letters")
             # The same syllabary's true values against that grid.
             run.page.evaluate("async () => { await (await import('/src/store.ts')).refreshAll(); }")
