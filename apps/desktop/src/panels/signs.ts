@@ -6,6 +6,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { errorText, soundWords } from "../api";
 import { emptyState, h } from "../dom";
 import { againstChance, chanceNote, sukhotin, sukhotinNote, type Chance, type Sukhotin } from "../glyphs/chance";
+import { gridNote, gridTsv, laidOut, maySyllabary, signGrid, type Grid } from "../glyphs/grid";
 import { alternations, entropy, placeShare, scriptNote, signPairs, signsTsv, signTable, type SignMode, type SignRow } from "../glyphs/signs";
 import { provide } from "../palette/registry";
 import { dataGeneration, getState, showToast } from "../store";
@@ -24,7 +25,7 @@ export const signsPanel: PanelDef = {
     let problem: string | null = null;
     let key = "";
     // Two hundred shuffles of the corpus: worked out once per load and cut.
-    let worked: { of: unknown; mode: SignMode; chance: Chance | null; split: Sukhotin } | null = null;
+    let worked: { of: unknown; mode: SignMode; chance: Chance | null; split: Sukhotin; grid: Grid | null } | null = null;
     let seq = 0;
 
     const load = async () => {
@@ -103,8 +104,8 @@ export const signsPanel: PanelDef = {
       );
       const pairs = signPairs(l.words, mode, 40);
       const alts = alternations(l.words, mode, 30);
-      if (worked === null || worked.of !== l || worked.mode !== mode) worked = { of: l, mode, chance: againstChance(l.words, mode), split: sukhotin(l.words, mode) };
-      const { chance, split } = worked;
+      if (worked === null || worked.of !== l || worked.mode !== mode) worked = { of: l, mode, chance: againstChance(l.words, mode), split: sukhotin(l.words, mode), grid: maySyllabary(e.signs, mode) ? signGrid(l.words, mode) : null };
+      const { chance, split, grid } = worked;
       const alphabet = e.signs <= 45 && split.vowels.length > 0 && split.consonants.length > 0;
       const join = (a: string, b: string) => (mode === "pieces" ? `${a}-${b}` : `${a}${b}`);
       el.replaceChildren(
@@ -124,13 +125,45 @@ export const signsPanel: PanelDef = {
             ]
           : []),
         h("h4", { className: "sd-h", textContent: "Endings that alternate" }),
-        h("p", { className: "note", textContent: alts.length === 0 ? "No two last signs alternate after two or more beginnings yet." : "Last signs found after the same beginning in two or more words, as Alice Kober found in Linear B: in a syllabary, signs that alternate this way often share a consonant (or a vowel), the first lines of a grid of signs." }),
+        h("p", { className: "note", textContent: alts.length === 0 ? "No two last signs alternate after two or more beginnings yet." : "Last signs found after the same beginning in two or more words, as Alice Kober found in Linear B, counted as they are. Common signs meet often by luck; the pairs that beat chance make the lines of the grid below." }),
         h(
           "div",
           { className: "sd-list sg-alts" },
           ...alts.map((a) => h("span", { className: "sd-shape", title: a.examples.map(([x, y]) => `${x} ~ ${y}`).join("; ") }, h("strong", { textContent: `${a.a} ~ ${a.b}` }), ` ${a.stems} ${a.stems === 1 ? "beginning" : "beginnings"}`)),
         ),
+        h("h4", { className: "sd-h", textContent: "A grid of signs, if this is a syllabary" }),
+        ...gridBlock(grid),
       );
+    };
+
+    /** Kober and Ventris's grid: a line per shared consonant, a column per shared vowel. */
+    const gridBlock = (grid: Grid | null): HTMLElement[] => {
+      if (grid === null) return [h("p", { className: "note sg-grid-note", textContent: "This script has as few signs as an alphabet, so its signs are not likely to be syllables. For a transliteration, choose “Signs split by - or .” above." })];
+      const note = h("p", { className: "note sg-grid-note", textContent: gridNote(grid) });
+      if (grid.rows.length === 0 && grid.columns.length === 0) return [note];
+      const why = new Map<string, string[]>();
+      for (const t of grid.columnTies) for (const s of [t.a, t.b]) why.set(s, [...(why.get(s) ?? []), `followed like ${s === t.a ? t.b : t.a} (${t.why.map((x) => (x === "#" ? "the word's end" : x)).join(", ")})`]);
+      for (const t of grid.rowTies) for (const s of [t.a, t.b]) why.set(s, [`alternates: ${t.why.slice(0, 2).join("; ")}`, ...(why.get(s) ?? [])]);
+      const chip = (s: string) => {
+        const b = h("button", { type: "button", className: "sd-sound sg-sign", textContent: s, title: (why.get(s) ?? []).slice(0, 4).join("\n") });
+        b.onclick = () => askConcordance(`*${s}*`, "word", null, false);
+        return b;
+      };
+      const copy = h("button", { type: "button", className: "sg-grid-copy", textContent: "Copy grid" });
+      copy.onclick = () =>
+        void writeText(gridTsv(grid)).then(
+          () => showToast({ tone: "info", lines: ["The grid is copied."] }),
+          (err) => showToast({ tone: "error", lines: [errorText(err)] }),
+        );
+      const { cells } = laidOut(grid);
+      const line = (title: string, row: string[][]) => h("tr", {}, h("th", { scope: "row", textContent: title }), ...row.map((c) => h("td", {}, ...c.map(chip))));
+      const table = h(
+        "table",
+        { className: "fq-table sg-grid" },
+        h("thead", {}, h("tr", {}, h("th", {}), ...grid.columns.map((_, i) => h("th", { scope: "col", textContent: `Vowel ${i + 1}` })), h("th", { scope: "col", textContent: "No column yet" }))),
+        h("tbody", {}, ...cells.map((row, i) => line(i < grid.rows.length ? `Consonant ${i + 1}` : "No line yet", row))),
+      );
+      return [note, h("div", { className: "sd-scroll" }, table), h("div", { className: "cc-bar" }, copy)];
     };
 
     const render = () => {

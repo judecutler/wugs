@@ -1767,6 +1767,11 @@ body::before {
 .fq-table.sg-table th:nth-child(n), .fq-table.sg-table td { text-align: right; }
 .fq-table.sg-table th:first-child, .fq-table.sg-table td:first-child, .fq-table.sg-table th:last-child, .fq-table.sg-table td:last-child { text-align: left; }
 .sg-table th:last-child, .sg-table td:last-child { padding-left: 24px; font-family: var(--font-ipa); }
+/* The grid of signs: as many signs in a cell as fall there. */
+.fq-table.sg-grid { width: auto; }
+.fq-table.sg-grid th { white-space: nowrap; text-align: left; }
+.fq-table.sg-grid td { text-align: left; vertical-align: top; min-width: 3.5em; border-left: 1px solid var(--line); }
+.sg-grid .sg-sign { margin: 1px 2px 1px 0; }
 
 /* Readings: a hypothesis about the signs on the left, its test on the right. */
 .panel-readings { display: flex; flex-direction: column; gap: 8px; overflow: auto; }

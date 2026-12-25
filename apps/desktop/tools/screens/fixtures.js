@@ -6,6 +6,27 @@
   const PROJECT_PATH = "/projects/field-trip-2026";
   const DAY = Date.UTC(2026, 10, 9, 14, 30);
 
+  // Words of an invented syllabary (the Signs panel's grid): endings change
+  // the vowel and keep the consonant, and a sign's vowel leans on what follows.
+  const syllabary = () => {
+    let seed = 7;
+    const pick = (a) => a[(seed = (seed * 48271) % 2147483647) % a.length];
+    const chance = (p) => pick([...Array(100).keys()]) < p * 100;
+    const next = { a: ["r", "s"], e: ["k", "w"], i: ["t", "n"], o: ["m", "p"], u: ["n", "s"] };
+    const words = new Set();
+    for (let i = 0; i < 600; i++) {
+      const signs = [];
+      let c = pick([..."ptkmnrsw"]);
+      for (let j = 0; j < 2 + (i % 2); j++) {
+        const v = pick([..."aeiou"]);
+        signs.push(c + v);
+        c = chance(0.8) ? pick(next[v]) : pick([..."ptkmnrsw"]);
+      }
+      for (const v of "oai") if (chance(0.7)) words.add([...signs, c + v].join("-"));
+    }
+    return [...words].map((word) => ({ word, count: 1 }));
+  };
+
   const projectInfo = { projectId: PROJECT, path: PROJECT_PATH, texts: 3, conflicts: 2, relocation: null };
 
   const texts = [
@@ -922,9 +943,10 @@ const LEXICON = [
         { id: "tier-utt", name: "utterance", words: 64 },
         { id: "tier-ipa", name: "IPA", words: 52 },
         { id: "tier-tone", name: "tones", words: 40 },
+        ...(window.__WUGS_SYLLABARY__ ? [{ id: "tier-signs", name: "signs", words: 1400 }] : []),
       ],
       // A track written with tone marks, for the Sounds panel's tone melodies.
-      words: tierId === "tier-tone" ? [["bá", 6], ["kà", 4], ["sâ", 2], ["kálá", 5], ["tálá", 2], ["sálà", 4], ["mɔ́tɔ̀", 3], ["bɛ́lɛ̀", 1], ["kɔ̀lɔ̀", 3], ["pìlì", 2], ["dǎ", 1], ["sákàlá", 2], ["bàlámá", 1]].map(([word, count]) => ({ word, count })) : (tierId === "tier-utt" ? ["kesi mopa", "tela senu"] : ["tʰaka", "ŋaːla", "t͡ʃimbo", "ᵐbeli", "kʼosu", "ɓaɾu", "ǃxoa", "ɛʔɛ", "jɔɣu", "Wiri", "łuwe", "ɲĩda", "fɪsu", "pata", "bata", "tata", "kata", "pati", "bati", "suka", "ʃuka", "smaka", "kunta", "palks", "spina"]).flatMap((w, i) => w.split(" ").map((word) => ({ word, count: (9 - (i % 7)) * (tierId === null ? 10 : 1) })))
+      words: tierId === "tier-signs" ? syllabary() : tierId === "tier-tone" ? [["bá", 6], ["kà", 4], ["sâ", 2], ["kálá", 5], ["tálá", 2], ["sálà", 4], ["mɔ́tɔ̀", 3], ["bɛ́lɛ̀", 1], ["kɔ̀lɔ̀", 3], ["pìlì", 2], ["dǎ", 1], ["sákàlá", 2], ["bàlámá", 1]].map(([word, count]) => ({ word, count })) : (tierId === "tier-utt" ? ["kesi mopa", "tela senu"] : ["tʰaka", "ŋaːla", "t͡ʃimbo", "ᵐbeli", "kʼosu", "ɓaɾu", "ǃxoa", "ɛʔɛ", "jɔɣu", "Wiri", "łuwe", "ɲĩda", "fɪsu", "pata", "bata", "tata", "kata", "pati", "bati", "suka", "ʃuka", "smaka", "kunta", "palks", "spina"]).flatMap((w, i) => w.split(" ").map((word) => ({ word, count: (9 - (i % 7)) * (tierId === null ? 10 : 1) })))
         // Every track (the Checks panel): a slip and a variant beside common words.
         .concat(tierId === null ? [{ word: "tʰakka", count: 1 }, { word: "fisu", count: 1 }] : [])
         // Stems that share endings, for the Affixes panel's guesses.

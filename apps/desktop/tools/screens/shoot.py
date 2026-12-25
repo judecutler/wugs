@@ -1379,6 +1379,22 @@ def main():
             if rd.locator(".rd-hits tbody tr").count() == 0 or "Tests run in this project (1)" not in rd.locator(".rd-log").inner_text():
                 failures.append("Readings: the test found nothing or was not counted")
 
+            # Signs: an invented syllabary's grid of shared consonants and vowels.
+            run.page.evaluate("async () => { window.__WUGS_SYLLABARY__ = true; (await import('/src/store.ts')).refreshAll?.(); }")
+            run.front("signs", "Signs")
+            sg = run.page.locator(".panel-signs:visible")
+            sg.locator(".sg-track option[value=tier-signs]").wait_for(state="attached")
+            sg.locator(".sg-track").select_option("tier-signs")
+            sg.locator(".sg-mode").select_option("pieces")
+            grid = sg.locator(".sg-grid")
+            grid.wait_for()
+            grid.scroll_into_view_if_needed()
+            run.shot("state-signs-grid", run.page.locator(".panel-signs"))
+            if grid.locator("tbody tr").count() < 4 or grid.locator("thead th").count() < 4:
+                failures.append("Signs: the invented syllabary gave no grid")
+            sg.locator(".sg-mode").select_option("letters")
+            run.page.evaluate("window.__WUGS_SYLLABARY__ = false")
+
             run.front("soundchanges", "Sound changes")
             run.page.locator(".panel-soundchanges button", has_text="Example rules").click()
             run.page.wait_for_timeout(400)
