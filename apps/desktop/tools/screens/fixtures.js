@@ -904,6 +904,19 @@ const LEXICON = [
       { id: "GB026", value: "?", note: "ask about colour words" },
     ],
     set_typology_answer: ({ id, value, note }) => ({ id, value, note }),
+    readings: () => (window.__WUGS_READINGS__ ??= {
+      readings: [{ name: "Letters as written", mode: "letters", values: "k = k\na = a\nt = t\ni = i\nu = u\ns = s\nb = b\np = p\nm = m\nn = n\nl = l\ne = e\no = o", madeFrom: "kata", candidates: "pata\tfoot\nbata = path\ntata: father\nsuka\tdog\npati\tnight\nkunta\tstone\nmola\tmoon", note: "Each letter has its usual value: a reading that should pass." }],
+      tried: [],
+    }),
+    save_reading: ({ reading, was }) => {
+      const all = window.__WUGS_READINGS__;
+      return (window.__WUGS_READINGS__ = { ...all, readings: [...all.readings.filter((r) => r.name !== was), reading] });
+    },
+    delete_reading: ({ name }) => (window.__WUGS_READINGS__ = { ...window.__WUGS_READINGS__, readings: window.__WUGS_READINGS__.readings.filter((r) => r.name !== name) }),
+    reading_tried: ({ test }) => {
+      const all = window.__WUGS_READINGS__;
+      return (window.__WUGS_READINGS__ = all.tried.some((t) => t.id === test.id) ? all : { ...all, tried: [test, ...all.tried] });
+    },
     sound_words: ({ tierId }) => ({
       tracks: [
         { id: "tier-utt", name: "utterance", words: 64 },

@@ -50,6 +50,7 @@ PANELS = [
     ("sessions", "Sessions"),
     ("sounds", "Sounds"),
     ("signs", "Signs"),
+    ("readings", "Readings"),
     ("facsimile", "Facsimile"),
     ("typology", "Typology"),
     ("progress", "Progress"),
@@ -1368,6 +1369,16 @@ def main():
                     failures.append(f"Word order did not write the Grambank answers: {run.toasts()}")
                 run.page.evaluate("async () => (await import('/src/store.ts')).showToast(null)")
             # Sound changes: example rules over the lexicon's headwords.
+            # Readings: a reading tested against chance, and the test counted.
+            run.front("readings", "Readings")
+            rd = run.page.locator(".panel-readings:visible")
+            rd.locator(".rd-test").click()
+            rd.locator(".rd-result p").nth(2).wait_for()
+            rd.locator(".rd-log summary").click()
+            run.shot("state-readings-tested", run.page.locator(".panel-readings"))
+            if rd.locator(".rd-hits tbody tr").count() == 0 or "Tests run in this project (1)" not in rd.locator(".rd-log").inner_text():
+                failures.append("Readings: the test found nothing or was not counted")
+
             run.front("soundchanges", "Sound changes")
             run.page.locator(".panel-soundchanges button", has_text="Example rules").click()
             run.page.wait_for_timeout(400)

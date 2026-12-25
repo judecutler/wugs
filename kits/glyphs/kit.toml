@@ -10,14 +10,14 @@ source = "https://github.com/judecutler/wugs"
 
 [bundle]
 authors = ["The wugs project"]
-summary = "Sound changes, compared word lists and the signs of a script, beside the texts and lexicon."
+summary = "Sound changes, compared word lists, the signs of a script and tested readings of them, beside the texts and lexicon."
 
 [kit]
 id = "org.wugs.glyphs"
 name = "Glyphs"
 subtitle = "Historical"
 version = "0.0.1"
-description = "Historical work: derive words by sound changes, compare word lists and find correspondences, and count the signs of a script."
+description = "Historical work: derive words by sound changes, compare word lists and find correspondences, count the signs of a script, and test what they may stand for."
 offline_core = true
 
 [tools]                            # panels this kit offers; Conflicts, Devices and Kits are always offered.
@@ -28,6 +28,7 @@ enabled = [
   "soundchanges",                  # ordered rules in SCA² notation, checked against reflexes
   "compare",                       # other languages' lists, correspondences, cognates and a tree
   "signs",                         # a script's signs: positions, entropy, Kober's triplets
+  "readings",                      # what the signs may stand for, tested against chance
   "sounds",                        # the inventory and its distribution
   "orthography",                   # transliteration by an orthography profile
   "concordance",                   # every occurrence of a sign, word or gloss
@@ -46,6 +47,7 @@ panels = [
   { panel = "soundchanges", place = "right", of = "facsimile", width = 460 },
   { panel = "compare", place = "tab", of = "soundchanges" },
   { panel = "signs", place = "tab", of = "soundchanges" },
+  { panel = "readings", place = "tab", of = "soundchanges" },
   { panel = "concordance", place = "below", of = "facsimile", height = 300 },
   { panel = "frequencies", place = "tab", of = "concordance" },
   { panel = "interlinear", place = "tab", of = "concordance" },
