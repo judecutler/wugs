@@ -1760,3 +1760,10 @@ body::before {
 .ty-alike-n { font-variant-numeric: tabular-nums; font-size: var(--text-sm); }
 .ty-alike-who { display: flex; flex-direction: column; min-width: 0; }
 .ty-alike-family { font-size: var(--text-xs); color: var(--muted); }
+
+/* Signs: the vowels and consonants Sukhotin's algorithm parts. */
+.sg-split { align-items: baseline; margin-bottom: 4px; }
+/* The Signs table: a heading over each of its columns, numbers to the right. */
+.fq-table.sg-table th:nth-child(n), .fq-table.sg-table td { text-align: right; }
+.fq-table.sg-table th:first-child, .fq-table.sg-table td:first-child, .fq-table.sg-table th:last-child, .fq-table.sg-table td:last-child { text-align: left; }
+.sg-table th:last-child, .sg-table td:last-child { padding-left: 24px; font-family: var(--font-ipa); }
