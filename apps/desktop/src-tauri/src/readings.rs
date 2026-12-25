@@ -43,7 +43,7 @@ pub struct Tried {
     pub id: String,
     pub reading: String,
     pub when: String,
-    /// `exact`, `near` or `consonants`.
+    /// `exact`, `near` or `consonants`: words found among candidates; `grid`: tied signs that agree.
     pub how: String,
     pub found: u32,
     pub words: u32,
@@ -131,7 +131,7 @@ pub fn tried(session: &mut Session, test: Tried) -> Result<Readings, String> {
     if test.id.len() != 16 || !test.id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("That is not a test's id.".into());
     }
-    if !["exact", "near", "consonants"].contains(&test.how.as_str()) || !test.p.is_finite() || !test.expected.is_finite() || test.when.len() > 40 {
+    if !["exact", "near", "consonants", "grid"].contains(&test.how.as_str()) || !test.p.is_finite() || !test.expected.is_finite() || test.when.len() > 40 {
         return Err("The test's result does not read.".into());
     }
     let key = format!("{TEST_PREFIX}{}", test.id);
@@ -173,7 +173,8 @@ mod tests {
         assert!(tried(&mut s, Tried { p: f64::NAN, ..test("00000000000000ff", "2026-12-26 03:00") }).is_err());
         tried(&mut s, test("00000000000000ff", "2026-12-26 03:00")).unwrap();
         tried(&mut s, test("00000000000000ff", "2026-12-26 04:00")).unwrap();
-        let r = tried(&mut s, test("00000000000000aa", "2026-12-26 05:00")).unwrap();
+        assert!(tried(&mut s, Tried { how: "stars".into(), ..test("00000000000000ee", "2026-12-26 04:30") }).is_err());
+        let r = tried(&mut s, Tried { how: "grid".into(), ..test("00000000000000aa", "2026-12-26 05:00") }).unwrap();
         assert_eq!(r.tried.iter().map(|t| t.when.as_str()).collect::<Vec<_>>(), ["2026-12-26 05:00", "2026-12-26 03:00"]);
         // Dropping the reading does not uncount what was tried.
         let r = delete(&mut s, "AS LUWIAN").unwrap();
