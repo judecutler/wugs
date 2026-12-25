@@ -98,7 +98,9 @@ def start_vite():
         if s.connect_ex(("127.0.0.1", PORT)) == 0:
             sys.exit(f"port {PORT} is taken by something that is not the vite dev server")
     proc = subprocess.Popen(
-        ["npx", "vite", "--port", str(PORT), "--strictPort"],
+        # Vite itself, not `npx vite`: stopping npx leaves its child holding
+        # the port, and the next run would talk to that stale server.
+        ["node", "node_modules/vite/bin/vite.js", "--port", str(PORT), "--strictPort"],
         cwd=DESKTOP,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
