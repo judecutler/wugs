@@ -809,6 +809,12 @@ export const allNotes = () => invoke<import("./notes/logic").Notes>("all_notes")
 export const vocabularyGrowth = () => invoke<import("./progress/growth").Growth>("vocabulary_growth");
 export const speakerLengths = () => invoke<import("./progress/speakers").SpeakerRow[]>("speaker_lengths");
 export const wordSketch = (args: { lemma: string }) => invoke<import("./wordsketch/logic").WordSketch>("word_sketch", args);
+/** What a script's signs may stand for, and the tests run on it (src-tauri/src/readings.rs). */
+type AllReadings = { readings: import("./glyphs/readings").Reading[]; tried: import("./glyphs/readings").Tried[] };
+export const readings = () => invoke<AllReadings>("readings");
+export const saveReading = (args: { reading: import("./glyphs/readings").Reading; was: string | null }) => invoke<AllReadings>("save_reading", args);
+export const deleteReading = (args: { name: string }) => invoke<AllReadings>("delete_reading", args);
+export const readingTried = (args: { test: import("./glyphs/readings").Tried }) => invoke<AllReadings>("reading_tried", args);
 export const soundChanges = () => invoke<string>("sound_changes");
 export const setSoundChanges = (args: { rules: string }) => invoke<string>("set_sound_changes", args);
 export const characterInventory = () => invoke<import("./checks/logic").Inventory>("character_inventory");

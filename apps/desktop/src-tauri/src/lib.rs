@@ -91,6 +91,7 @@ pub mod sentence;
 pub mod notes_overview;
 pub mod growth;
 pub mod wordsketch;
+pub mod readings;
 pub mod soundchanges;
 pub mod audacity;
 pub mod cognates;
@@ -612,6 +613,27 @@ fn sentence_mark_checked(s: State<SessionThread>, text_id: String, segment_ids: 
 #[tauri::command(async)]
 fn compare_read(path: String) -> Result<compare::OtherList, String> {
     compare::read_list(std::path::Path::new(&path))
+}
+
+/// Readings of the script and every test run on one (`readings.rs`).
+#[tauri::command(async)]
+fn readings(s: State<SessionThread>) -> Result<readings::Readings, String> {
+    s.run(readings::list)
+}
+
+#[tauri::command(async)]
+fn save_reading(s: State<SessionThread>, reading: readings::Reading, was: Option<String>) -> Result<readings::Readings, String> {
+    s.run(move |session| readings::save(session, reading, was.as_deref()))
+}
+
+#[tauri::command(async)]
+fn delete_reading(s: State<SessionThread>, name: String) -> Result<readings::Readings, String> {
+    s.run(move |session| readings::delete(session, &name))
+}
+
+#[tauri::command(async)]
+fn reading_tried(s: State<SessionThread>, test: readings::Tried) -> Result<readings::Readings, String> {
+    s.run(move |session| readings::tried(session, test))
 }
 
 #[tauri::command(async)]
@@ -2842,7 +2864,11 @@ pub fn run() {
         export_typology,
         wikipedia_import,
         word_sketch,
-        sound_changes,
+        readings,
+            save_reading,
+            delete_reading,
+            reading_tried,
+            sound_changes,
         compare_read,
         set_sound_changes,
             tree_problems,

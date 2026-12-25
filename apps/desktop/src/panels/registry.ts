@@ -19,6 +19,7 @@ import type { PanelDef } from "./panel";
 import { peoplePanel } from "./people";
 import { searchPanel } from "./search";
 import { soundsPanel } from "./sounds";
+import { readingsPanel } from "./readings";
 import { signsPanel } from "./signs";
 import { facsimilePanel } from "./facsimile";
 import { sentencePanel } from "./sentence";
@@ -72,6 +73,7 @@ export const PANELS = {
   sessions: sessionsPanel,
   sounds: soundsPanel,
   signs: signsPanel,
+  readings: readingsPanel,
   facsimile: facsimilePanel,
   typology: typologyPanel,
   progress: progressPanel,
