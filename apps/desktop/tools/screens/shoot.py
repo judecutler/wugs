@@ -51,6 +51,7 @@ PANELS = [
     ("sounds", "Sounds"),
     ("signs", "Signs"),
     ("readings", "Readings"),
+    ("lines", "Line positions"),
     ("facsimile", "Facsimile"),
     ("typology", "Typology"),
     ("progress", "Progress"),
@@ -1369,6 +1370,16 @@ def main():
                     failures.append(f"Word order did not write the Grambank answers: {run.toasts()}")
                 run.page.evaluate("async () => (await import('/src/store.ts')).showToast(null)")
             # Sound changes: example rules over the lexicon's headwords.
+            # Line positions: words that open and end the lines of an invented manuscript.
+            run.page.evaluate("async () => { window.__WUGS_LINES__ = true; await (await import('/src/store.ts')).refreshAll(); }")
+            run.front("lines", "Line positions")
+            ln = run.page.locator(".panel-lines:visible")
+            ln.locator(".ln-table tbody tr", has_text="dabu").wait_for()
+            run.shot("state-lines", run.page.locator(".panel-lines"))
+            ln.locator(".ln-where").select_option("last")
+            if "ro" not in ln.locator(".ln-table tbody tr").first.inner_text():
+                failures.append("Line positions: «ro» was not found to end lines")
+            run.page.evaluate("window.__WUGS_LINES__ = false")
             # Readings: a reading tested against chance, and the test counted.
             run.front("readings", "Readings")
             rd = run.page.locator(".panel-readings:visible")

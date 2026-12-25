@@ -29,6 +29,7 @@ enabled = [
   "compare",                       # other languages' lists, correspondences, cognates and a tree
   "signs",                         # a script's signs: positions, entropy, Kober's triplets
   "readings",                      # what the signs may stand for, tested against chance
+  "lines",                         # words and signs that keep to a place in the line or on the page
   "sounds",                        # the inventory and its distribution
   "orthography",                   # transliteration by an orthography profile
   "concordance",                   # every occurrence of a sign, word or gloss
@@ -48,6 +49,7 @@ panels = [
   { panel = "compare", place = "tab", of = "soundchanges" },
   { panel = "signs", place = "tab", of = "soundchanges" },
   { panel = "readings", place = "tab", of = "soundchanges" },
+  { panel = "lines", place = "tab", of = "soundchanges" },
   { panel = "concordance", place = "below", of = "facsimile", height = 300 },
   { panel = "frequencies", place = "tab", of = "concordance" },
   { panel = "interlinear", place = "tab", of = "concordance" },

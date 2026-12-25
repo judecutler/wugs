@@ -548,13 +548,16 @@ fn write_track(p: &mut wugs_core::Project, tier: &str, target: &str, rows: Vec<(
 pub struct TrackLine {
     pub segment: String,
     pub content: String,
+    /// The text it is in (read only: a row written back is placed by its segment).
+    #[serde(default)]
+    pub text: String,
 }
 
 /// Every segment of `tier` (one text or all) with its transcription, in
 /// text and time order, for a tool that converts it itself (Sound changes).
 pub fn track_sources(session: &mut Session, tier: &str, text: Option<String>) -> Result<Vec<TrackLine>, String> {
     let p = session::project(session)?;
-    Ok(sources(p, tier, text.as_deref())?.into_iter().map(|(_, segment, content)| TrackLine { segment, content }).collect())
+    Ok(sources(p, tier, text.as_deref())?.into_iter().map(|(text, segment, content)| TrackLine { segment, content, text }).collect())
 }
 
 /// Write rows another tool converted from `tier` onto the track `target`,
@@ -749,12 +752,13 @@ mod tests {
         // Another tool's conversion (Sound changes) goes onto a track the same way.
         let lines = track_sources(&mut session, &source, None).unwrap();
         assert!(lines.iter().any(|l| l.content == "wʌn tuː θɹiː"), "{lines:?}");
-        let changed: Vec<TrackLine> = lines.iter().map(|l| TrackLine { segment: l.segment.clone(), content: l.content.replace('θ', "t") }).collect();
+        assert!(lines.iter().all(|l| l.text == text), "each says which text it is in: {lines:?}");
+        let changed: Vec<TrackLine> = lines.iter().map(|l| TrackLine { segment: l.segment.clone(), content: l.content.replace('θ', "t"), text: String::new() }).collect();
         let written = write_rows(&mut session, &source, "After rules", changed, "sound changes").unwrap();
         assert!(written.created >= 2, "{written:?}");
         let words = crate::sounds::sound_words(&mut session, Some(&written.track), None).unwrap();
         assert!(words.words.iter().any(|w| w.word == "tɹiː"), "{:?}", words.words);
-        let stray = vec![TrackLine { segment: lines[0].segment.clone(), content: "x".into() }];
+        let stray = vec![TrackLine { segment: lines[0].segment.clone(), content: "x".into(), text: String::new() }];
         assert!(write_rows(&mut session, &written.track, "Other", stray, "sound changes").unwrap_err().contains("not a segment of the track"));
         drop(session);
         let _ = std::fs::remove_dir_all(&dir);
