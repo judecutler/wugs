@@ -1178,6 +1178,15 @@ The **Signs** panel (open it with **Ctrl+K**, **Show Signs**) asks of a script t
 - **Endings that alternate** lists pairs of last signs found after the same beginning in two words or more (`pa-i-to` beside `pa-i-ti`). Alice Kober noticed such "triplets" in Linear B. In a syllabary, signs that alternate this way often share a consonant or a vowel, which gives the first lines of a grid of signs. Hover over a pair for its words.
 - **Copy table** copies the inventory.
 
+### Open a transliteration of the Voynich manuscript
+
+wugs reads IVTFF, the format every published transliteration of the Voynich manuscript is kept in. Download one from René Zandbergen's site (voynich.nu, under *Transliteration*), then use **Import a file…** in the Texts panel. wugs itself carries no transliteration.
+
+- Each page comes in as a text (`f1r (ZL3b-n)`), each line of writing as a segment. Running text goes on the ordinary track. **Labels**, **Circles** and **Rays** get tracks of their own, because their words behave differently, so pick one track in Signs, Frequencies or Concordance to read one kind alone.
+- The quire, the illustration type, Currier's language and the hand are in each text's **Details**. To compare Currier A with B, choose *currier_language: A* in **Keywords** against *currier_language: B*. The same choice works in Frequencies, Collocates and the Concordance.
+- Some choices are made for you, and the import says how many: an uncertain space (`,`) is read as a space, the first of several readings (`[a:o]`) is taken, a sign nobody can read is written �, and a rare numbered sign gets a stand-in character. Each segment keeps its line as the file has it.
+- In a file with several transcribers, each gets a track.
+
 ### Test a reading of an unread script
 
 The **Readings** panel (in Glyphs, a tab beside Signs; in Tongues, press **Ctrl+K** and choose **Show Readings**) keeps your hypotheses about what a script's signs stand for, and tests each one against chance. Any set of values turns some words into words of some language, so finding a few proves nothing. The question is whether a reading finds more than wrong readings do.

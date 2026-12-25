@@ -82,8 +82,14 @@ pub const MARKERS: [char; 5] = ['-', '=', '~', '<', '>'];
 fn is_mark_or_modifier(c: char) -> bool {
     matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F | 0x02B0..=0x02FF | 0xA700..=0xA71F)
 }
+/// Braille, which is writing though Unicode files it under symbols, and
+/// U+FFFD, a sign that is there but cannot be read: dropped from a word's
+/// edge, it would leave a damaged word looking whole.
+fn is_sign(c: char) -> bool {
+    matches!(c as u32, 0x2800..=0x28FF | 0xFFFD)
+}
 fn is_substance(c: char) -> bool {
-    c.is_alphanumeric() || is_mark_or_modifier(c)
+    c.is_alphanumeric() || is_mark_or_modifier(c) || is_sign(c)
 }
 fn is_word_char(c: char) -> bool {
     is_substance(c) || MARKERS.contains(&c)
@@ -216,6 +222,11 @@ pub fn looks_like_id(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_nobody_can_read_stays_in_its_word() {
+        assert_eq!(words_of("da\u{FFFD}, \u{FFFD}in (\u{2801}\u{2803})."), ["da\u{FFFD}", "\u{FFFD}in", "\u{2801}\u{2803}"]);
+    }
 
     #[test]
     fn id_shapes() {

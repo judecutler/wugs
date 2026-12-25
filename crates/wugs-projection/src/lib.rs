@@ -15,7 +15,7 @@ use wugs_sqlite::Db;
 
 /// Bump when the cache schema changes shape; an old cache is wiped and
 /// `wiped` tells the caller to replay (the cache is disposable by design).
-const CACHE_SCHEMA: i64 = 15;
+const CACHE_SCHEMA: i64 = 16;
 
 pub struct Projection {
     /// Collaborative-text engine (DATA-MODEL §2.3). None = the spec's
