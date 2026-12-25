@@ -1175,7 +1175,12 @@ The **Signs** panel (open it with **Ctrl+K**, **Show Signs**) asks of a script t
 - The table gives each sign's count, the words it is in, and how often it stands first, inside, last, or alone in a word. Signs that only end words are often endings or vowels; signs that stand alone may be words or determinatives. Click a sign to see its lines in the Concordance.
 - **Signs in a row** lists the commonest pairs inside words.
 - **Vowels and consonants, if this is an alphabet** parts the signs without reading a word, by Sukhotin's algorithm: vowels and consonants tend to alternate. Expect a mistake or two in an alphabet, mostly in rare signs. In an abjad (which writes few vowels), a syllabary or a cipher the split means nothing.
-- **Endings that alternate** lists pairs of last signs found after the same beginning in two words or more (`pa-i-to` beside `pa-i-ti`). Alice Kober noticed such "triplets" in Linear B. In a syllabary, signs that alternate this way often share a consonant or a vowel, which gives the first lines of a grid of signs. Hover over a pair for its words.
+- **Endings that alternate** lists pairs of last signs found after the same beginning in two words or more (`pa-i-to` beside `pa-i-ti`). Alice Kober noticed such "triplets" in Linear B. The counts are as they are, and common signs meet often by luck, so read the grid below for the pairs that beat chance. Hover over a pair for its words.
+- **A grid of signs, if this is a syllabary** is the table Kober and Michael Ventris built before they could read a sign. Signs on one **line** may share a consonant (as *ta*, *te*, *to* do), because they alternate at the end of the same words. Signs in one **column** may share a vowel (as *ta*, *ka*, *na* do), because the same signs follow them. Only what beats chance is shown, and a sign wugs can place one way but not the other stands under **No column yet** or on **No line yet**. Point at a sign for the evidence, or click it for its lines. **Copy grid** copies the table.
+  - No sign gets a sound from this. To try sounds, keep them as a reading in the **Readings** panel and test it there.
+  - Expect mistakes. In Linear B, where the answer is known, 13 of 17 such pairs of endings share a consonant, and about two in three pairs in a column share a vowel. By guessing it would be 1 in 16 and 1 in 5.
+  - It needs a few hundred different words, and lines need words that change their endings, as a dictionary list of headwords does not.
+  - An alphabet gets no grid, because its signs are not syllables.
 - **Copy table** copies the inventory.
 
 ### Open a transliteration of the Voynich manuscript
