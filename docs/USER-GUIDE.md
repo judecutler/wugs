@@ -1218,6 +1218,12 @@ wugs gives the same values to the wrong signs at random, 999 or 9,999 times, in 
 
 Every different test you run is counted for the whole project, on deleted readings too, and so is the same test run again after texts were added, and the result is corrected for that number: if you try twenty readings, one looks good by luck. **Tests run in this project** lists them and **Copy every test** copies the list. Report the number of tests with any result you publish.
 
+**Test against the grid of signs** asks a different question, and needs no word list and no guess at the language. The grid in the **Signs** panel ties signs together from the text alone. If the reading is right, signs in one column should mostly have the same vowel, and signs in one line the same consonant. wugs counts how many pairs agree, and how many agree when the same values are dealt out at random. It works for syllabaries, with values such as `ko` or `a`.
+
+- Do not use it on values you chose with the grid's help. They agree because you made them agree.
+- When the reading passes, a table lists signs that disagree with most of the signs they are tied to. Look at their values first, but do not change them on this alone: in trials on Linear B, about four in ten such signs were right.
+- A reading that fails is not shown wrong. With half of the values right the test usually notices; with three in ten right it usually does not.
+
 What a good result does not show: that the reading is complete, or that the language is the right one rather than a close relative of it, or that the list of words was not chosen to fit. Test it again on words nobody has looked at, such as a new inscription.
 
 ### Test sound changes and phonological rules

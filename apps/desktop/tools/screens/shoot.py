@@ -1406,6 +1406,24 @@ def main():
             if grid.locator("tbody tr").count() < 4 or grid.locator("thead th").count() < 4:
                 failures.append("Signs: the invented syllabary gave no grid")
             sg.locator(".sg-mode").select_option("letters")
+            # The same syllabary's true values against that grid.
+            run.page.evaluate("async () => { await (await import('/src/store.ts')).refreshAll(); }")
+            run.front("readings", "Readings")
+            rd = run.page.locator(".panel-readings:visible")
+            rd.locator(".rd-track option[value=tier-signs]").wait_for(state="attached")
+            before = rd.locator(".rd-values").input_value()
+            rd.locator(".rd-track").select_option("tier-signs")
+            rd.locator(".rd-mode").select_option("pieces")
+            rd.locator(".rd-values").fill("\n".join(f"{c}{v} = {c}{'u' if c + v == 'ta' else v}" for c in "ptkmnrsw" for v in "aeiou"))
+            run.page.wait_for_timeout(500)
+            rd.locator(".rd-grid").click()
+            rd.locator(".rd-result p").nth(2).wait_for()
+            run.shot("state-readings-grid", run.page.locator(".panel-readings"))
+            if "have the same vowel" not in rd.locator(".rd-result").inner_text() or "ta" not in rd.locator(".rd-doubts").inner_text():
+                failures.append("Readings: the grid test did not agree, or did not doubt the one wrong sign")
+            rd.locator(".rd-values").fill(before)
+            rd.locator(".rd-mode").select_option("letters")
+            rd.locator(".rd-track").select_option("")
             run.page.evaluate("window.__WUGS_SYLLABARY__ = false")
 
             run.front("soundchanges", "Sound changes")

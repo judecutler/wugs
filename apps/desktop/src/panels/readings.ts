@@ -8,6 +8,7 @@ import { deleteReading, errorText, lexiconList, readings, readingTried, saveRead
 import { localDay } from "../dates";
 import { emptyState, h } from "../dom";
 import { seeded } from "../glyphs/chance";
+import { fitLines, gridFit, gridTestId, type Fit } from "../glyphs/gridfit";
 import { coverage, draftValues, hitsTsv, HOWS, parseCandidates, parseValues, readWords, seedFor, testId, tester, triedTsv, verdict, verdictLines, type Candidate, type Hit, type How, type Reading, type Setup, type Tried } from "../glyphs/readings";
 import { signTable, type Word } from "../glyphs/signs";
 import { provide } from "../palette/registry";
@@ -75,6 +76,7 @@ export const readingsPanel: PanelDef = {
     const deals = h("select", { className: "rd-deals", title: "More random readings give a finer answer" }, h("option", { value: "999", textContent: "999 random readings" }), h("option", { value: "9999", textContent: "9,999 random readings" }));
     deals.setAttribute("aria-label", "Random readings");
     const go = h("button", { type: "button", className: "primary rd-test", textContent: "Test against chance" });
+    const goGrid = h("button", { type: "button", className: "rd-grid", textContent: "Test against the grid of signs", title: "Do signs the text itself ties together get the same vowel or consonant? Needs no word list. For syllabaries." });
     const result = h("div", { className: "rd-result" });
     result.setAttribute("role", "status");
     const found = h("div", { className: "rd-found" });
@@ -115,7 +117,7 @@ export const readingsPanel: PanelDef = {
           "table",
           { className: "fq-table rd-table" },
           h("thead", {}, h("tr", {}, ...["When", "Reading", "Compared", "Found", "Of", "By chance", "Chance"].map((t) => h("th", { scope: "col", textContent: t })))),
-          h("tbody", {}, ...tried.slice(0, SHOWN).map((t) => h("tr", {}, h("td", { textContent: t.when }), h("td", { textContent: t.reading }), h("td", { textContent: HOWS.find((x) => x.id === t.how)?.label ?? t.how }), h("td", { className: "num", textContent: String(t.found) }), h("td", { className: "num", textContent: String(t.words) }), h("td", { className: "num", textContent: t.expected.toFixed(1) }), h("td", { className: "num", textContent: t.p < 0.001 ? "< 0.001" : t.p.toFixed(3) })))),
+          h("tbody", {}, ...tried.slice(0, SHOWN).map((t) => h("tr", {}, h("td", { textContent: t.when }), h("td", { textContent: t.reading }), h("td", { textContent: t.how === "grid" ? "The grid of signs" : (HOWS.find((x) => x.id === t.how)?.label ?? t.how) }), h("td", { className: "num", textContent: String(t.found) }), h("td", { className: "num", textContent: String(t.words) }), h("td", { className: "num", textContent: t.expected.toFixed(1) }), h("td", { className: "num", textContent: t.p < 0.001 ? "< 0.001" : t.p.toFixed(3) })))),
         ),
       );
     };
@@ -235,6 +237,53 @@ export const readingsPanel: PanelDef = {
       );
     };
 
+    /** Keep a test with the project, so every try is counted. */
+    const count = async (t: Omit<Tried, "reading" | "when">) => {
+      const projectNow = shownFor.split("|")[0];
+      const now = new Date();
+      try {
+        const all = await readingTried({ test: { ...t, reading: name.value.trim(), when: `${localDay(now)} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}` } });
+        if (shownFor.split("|")[0] === projectNow) tried = all.tried;
+      } catch (e) {
+        showToast({ tone: "error", lines: [`The test could not be counted: ${errorText(e)}`] });
+      }
+    };
+
+    /** Signs whose values disagree with most of what the grid ties them to. */
+    const drawDoubts = (fit: Fit) => {
+      if (fit.doubts.length === 0) return;
+      found.replaceChildren(
+        h(
+          "table",
+          { className: "fq-table rd-table rd-doubts" },
+          h("thead", {}, h("tr", {}, ...["Sign", "Value", "Agrees with", "Of"].map((t) => h("th", { scope: "col", textContent: t })))),
+          h("tbody", {}, ...fit.doubts.map((d) => h("tr", {}, h("td", { className: "ipa", textContent: d.sign }), h("td", { className: "ipa", textContent: d.value }), h("td", { className: "num", textContent: String(d.agree) }), h("td", { className: "num", textContent: String(d.ties) })))),
+        ),
+      );
+    };
+
+    goGrid.onclick = async () => {
+      await keep();
+      forget();
+      const s = setup();
+      if (s.values.size === 0) {
+        result.replaceChildren(h("p", { textContent: "Give some signs a value first." }));
+        return;
+      }
+      const mine = ++running;
+      const projectNow = shownFor.split("|")[0];
+      result.replaceChildren(h("p", { textContent: "Working out the grid…" }));
+      await new Promise((r) => setTimeout(r, 0));
+      const fit = gridFit(s.words, s.mode, s.values, Number(deals.value));
+      if (fit !== null) await count({ id: gridTestId(s), how: "grid", found: fit.vowels.agree + fit.consonants.agree, words: fit.vowels.of + fit.consonants.of, expected: Math.max(fit.expected, fit.expectedAlike), p: Math.max(fit.p, fit.pAlike) });
+      if (mine !== running || shownFor.split("|")[0] !== projectNow) return;
+      const said = fitLines(fit, tried.length);
+      result.className = `rd-result rd-${said.tone}`;
+      result.replaceChildren(...said.lines.map((l) => h("p", { textContent: l })));
+      if (fit !== null && said.tone !== "none") drawDoubts(fit);
+      drawLog();
+    };
+
     go.onclick = async () => {
       if (go.textContent === "Stop") {
         forget();
@@ -269,15 +318,8 @@ export const readingsPanel: PanelDef = {
       const v = verdict(t, any, alike);
       hits = t.hits;
       if (t.words > 0) {
-        const id = testId(s);
-        const now = new Date();
-        try {
-          const all = await readingTried({ test: { id, reading: name.value.trim(), when: `${localDay(now)} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`, how: s.how, found: v.found, words: v.words, expected: Math.max(v.expected, v.expectedAlike), p: Math.max(v.p, v.pAlike) } });
-          if (mine !== running || shownFor.split("|")[0] !== projectNow) return;
-          tried = all.tried;
-        } catch (e) {
-          showToast({ tone: "error", lines: [`The test could not be counted: ${errorText(e)}`] });
-        }
+        await count({ id: testId(s), how: s.how, found: v.found, words: v.words, expected: Math.max(v.expected, v.expectedAlike), p: Math.max(v.p, v.pAlike) });
+        if (mine !== running || shownFor.split("|")[0] !== projectNow) return;
       }
       const said = verdictLines(v, tried.length);
       result.className = `rd-result rd-${said.tone}`;
@@ -372,7 +414,7 @@ export const readingsPanel: PanelDef = {
             candidates,
             spellLabel,
             h("div", { className: "cc-bar" }, how, least, deals),
-            h("div", {}, go),
+            h("div", { className: "cc-bar" }, go, goGrid),
             result,
           ),
         ),
@@ -382,6 +424,7 @@ export const readingsPanel: PanelDef = {
 
     const unprovide = provide("readings", () => [
       { id: "readings:test", title: "Test this reading against chance", group: "Readings", words: ["decipherment", "hypothesis", "significance", "permutation", "linear b", "script"], run: () => go.click() },
+      { id: "readings:grid", title: "Test this reading against the grid of signs", group: "Readings", words: ["decipherment", "kober", "ventris", "syllabary", "vowel", "consonant"], run: () => goGrid.click() },
       { id: "readings:new", title: "New reading of the script", group: "Readings", words: ["decipherment", "hypothesis", "sign values"], run: () => add.click() },
     ]);
 

@@ -28,7 +28,7 @@ export type Reading = {
 };
 
 /** A test that was run, kept so that every try is counted. */
-export type Tried = { id: string; reading: string; when: string; how: How; found: number; words: number; expected: number; p: number };
+export type Tried = { id: string; reading: string; when: string; how: How | "grid"; found: number; words: number; expected: number; p: number };
 
 export type Values = { of: Map<string, string>; problems: { line: number; message: string }[] };
 
@@ -239,10 +239,13 @@ export function tester(s: Setup): Tester {
 
 export type Verdict = { found: number; words: number; held: number; expected: number; most: number; trials: number; p: number; pAlike: number; expectedAlike: number };
 
-/** How a reading's finds stand against the deals. The chance is counted with the reading itself as one deal, so it is never 0. */
+/** How often the deals do as well, counted with the reading itself as one deal, so it is never 0. */
+export const chanceOf = (deals: readonly number[], got: number): number => (1 + deals.filter((x) => x >= got).length) / (1 + deals.length);
+
+/** How a reading's finds stand against the deals. */
 export function verdict(t: Tester, any: readonly number[], alike: readonly number[]): Verdict {
   const mean = (l: readonly number[]) => (l.length === 0 ? 0 : l.reduce((s, x) => s + x, 0) / l.length);
-  const chance = (l: readonly number[]) => (1 + l.filter((x) => x >= t.hits.length).length) / (1 + l.length);
+  const chance = (l: readonly number[]) => chanceOf(l, t.hits.length);
   return { found: t.hits.length, words: t.words, held: t.held, expected: mean(any), most: Math.max(0, ...any, ...alike), trials: any.length, p: chance(any), pAlike: chance(alike), expectedAlike: mean(alike) };
 }
 
@@ -267,7 +270,7 @@ export const seedFor = seedOf;
 /** The chance after `tried` different tests: with twenty tries, one passes 5% by luck (Bonferroni). */
 export const afterTries = (p: number, tried: number): number => Math.min(1, p * Math.max(1, tried));
 
-const pct = (p: number): string => (p < 0.001 ? "less than 1 in 1,000" : p < 0.1 ? `about 1 in ${Math.round(1 / p).toLocaleString("en")}` : `${Math.round(100 * p)}%`);
+export const pct = (p: number): string => (p < 0.001 ? "less than 1 in 1,000" : p < 0.1 ? `about 1 in ${Math.round(1 / p).toLocaleString("en")}` : `${Math.round(100 * p)}%`);
 /** Fewer testable words than this, and even a right reading may not show. */
 export const FEW_WORDS = 20;
 
