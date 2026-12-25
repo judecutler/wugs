@@ -5,6 +5,7 @@
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { errorText, soundWords } from "../api";
 import { emptyState, h } from "../dom";
+import { againstChance, chanceNote, sukhotin, sukhotinNote, type Chance, type Sukhotin } from "../glyphs/chance";
 import { alternations, entropy, placeShare, scriptNote, signPairs, signsTsv, signTable, type SignMode, type SignRow } from "../glyphs/signs";
 import { provide } from "../palette/registry";
 import { dataGeneration, getState, showToast } from "../store";
@@ -22,6 +23,8 @@ export const signsPanel: PanelDef = {
     let loaded: { tracks: { id: string; name: string; words: number }[]; words: { word: string; count: number }[] } | null = null;
     let problem: string | null = null;
     let key = "";
+    // Two hundred shuffles of the corpus: worked out once per load and cut.
+    let worked: { of: unknown; mode: SignMode; chance: Chance | null; split: Sukhotin } | null = null;
     let seq = 0;
 
     const load = async () => {
@@ -100,14 +103,26 @@ export const signsPanel: PanelDef = {
       );
       const pairs = signPairs(l.words, mode, 40);
       const alts = alternations(l.words, mode, 30);
+      if (worked === null || worked.of !== l || worked.mode !== mode) worked = { of: l, mode, chance: againstChance(l.words, mode), split: sukhotin(l.words, mode) };
+      const { chance, split } = worked;
+      const alphabet = e.signs <= 45 && split.vowels.length > 0 && split.consonants.length > 0;
       const join = (a: string, b: string) => (mode === "pieces" ? `${a}-${b}` : `${a}${b}`);
       el.replaceChildren(
         bar,
         h("p", { className: "note sg-note", textContent: scriptNote(e) }),
+        h("p", { className: "note sg-chance", textContent: chanceNote(chance) }),
         h("div", { className: "sd-scroll" }, table),
         h("h4", { className: "sd-h", textContent: "Signs in a row" }),
         h("p", { className: "note", textContent: "The commonest two signs written together inside a word: in a syllabary or a script with signs for sounds, these are the language's sound sequences; a pair that always comes together may be one unit." }),
         h("div", { className: "sd-list sg-pairs" }, ...pairs.map((p) => h("span", { className: "sd-shape", title: `${p.count.toLocaleString()} times` }, h("strong", { textContent: join(p.first, p.second) }), ` ${p.count.toLocaleString()}`))),
+        h("h4", { className: "sd-h", textContent: "Vowels and consonants, if this is an alphabet" }),
+        h("p", { className: "note sg-split-note", textContent: sukhotinNote(split, e.signs) }),
+        ...(alphabet
+          ? [
+              h("div", { className: "sd-list sg-split" }, h("strong", { textContent: "Vowels?" }), ...split.vowels.map((s) => h("span", { className: "sd-shape", textContent: s }))),
+              h("div", { className: "sd-list sg-split" }, h("strong", { textContent: "Consonants?" }), ...split.consonants.map((s) => h("span", { className: "sd-shape", textContent: s }))),
+            ]
+          : []),
         h("h4", { className: "sd-h", textContent: "Endings that alternate" }),
         h("p", { className: "note", textContent: alts.length === 0 ? "No two last signs alternate after two or more beginnings yet." : "Last signs found after the same beginning in two or more words, as Alice Kober found in Linear B: in a syllabary, signs that alternate this way often share a consonant (or a vowel), the first lines of a grid of signs." }),
         h(
