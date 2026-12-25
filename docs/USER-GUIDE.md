@@ -1191,7 +1191,7 @@ wugs reads IVTFF, the format every published transliteration of the Voynich manu
 
 The **Readings** panel (in Glyphs, a tab beside Signs; in Tongues, press **Ctrl+K** and choose **Show Readings**) keeps your hypotheses about what a script's signs stand for, and tests each one against chance. Any set of values turns some words into words of some language, so finding a few proves nothing. The question is whether a reading finds more than wrong readings do.
 
-1. Name the reading and write what it claims and why. Choose how words are cut into signs, as in the Signs panel.
+1. Name the reading and write what it claims and why. Choose the track it reads (running text without the labels, say) and how words are cut into signs, as in the Signs panel.
 2. Give signs their values, one a line: `ko = ko`. **List the text's signs** adds a line for every sign, commonest first. `?` leaves a sign unread, and `;` starts a comment. The words under the box show the text as the reading has it, with unread signs in brackets.
 3. Under **Words it was made from**, list the names or words you used to work out the values. They fit because you made them fit, so they are left out of the test.
 4. Choose the **Words to look for**: the lexicon's headwords, or a list typed here with a meaning after a tab, `=` or `:`. If the script writes the language in its own way (Linear B leaves out the last *s* of *Knossos*), write that as rules in **Sound changes** and tick **Respell them by the project's sound changes**.
@@ -1199,7 +1199,7 @@ The **Readings** panel (in Glyphs, a tab beside Signs; in Tongues, press **Ctrl+
 
 wugs gives the same values to the wrong signs at random, 999 or 9,999 times, in two ways: among all the signs, and only among signs about as common, which is harder to beat. The answer uses the less favourable of the two. It says how many words the reading finds, how many the random ones find, and how often chance does as well. The table lists the words found; click one to see its lines.
 
-Every different test you run is counted for the whole project, on deleted readings too, and the result is corrected for that number: if you try twenty readings, one looks good by luck. **Tests run in this project** lists them and **Copy every test** copies the list. Report the number of tests with any result you publish.
+Every different test you run is counted for the whole project, on deleted readings too, and so is the same test run again after texts were added, and the result is corrected for that number: if you try twenty readings, one looks good by luck. **Tests run in this project** lists them and **Copy every test** copies the list. Report the number of tests with any result you publish.
 
 What a good result does not show: that the reading is complete, or that the language is the right one rather than a close relative of it, or that the list of words was not chosen to fit. Test it again on words nobody has looked at, such as a new inscription.
 
