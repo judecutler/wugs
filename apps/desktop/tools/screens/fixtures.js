@@ -882,7 +882,11 @@ const LEXICON = [
         edition: "Grambank 1.0 (CC BY 4.0): Skirgård et al. 2023, Science Advances",
       };
     },
-    track_sources: () => utterances.filter((u) => u.content !== "").map((u) => ({ segment: u.id, content: u.content })),
+    // Lines of an invented manuscript while the harness asks: "dabu" opens lines, "ro" ends them.
+    track_sources: () => window.__WUGS_LINES__ ? Array.from({ length: 300 }, (_, i) => {
+      const w = Array.from({ length: 5 }, (_, j) => ["kana", "tomi", "sela", "nupa", "pirato", "meki", "lisu", "wan"][Math.floor(Math.abs(Math.sin(i * 12.9898 + j * 78.233)) * 43758.5453) % 8]);
+      return { segment: `line-${i}`, text: `page-${Math.floor(i / 12)}`, content: [i % 5 === 0 ? "dabu" : w[0], ...w.slice(1), ...(i % 4 === 0 ? ["ro"] : [])].join(" ") };
+    }) : utterances.filter((u) => u.content !== "").map((u) => ({ segment: u.id, content: u.content })),
     write_converted_track: ({ target, rows }) => ({ track: "tier-after", trackName: target, texts: 1, created: rows.length, updated: 0, unchanged: 0, kept: 0, empty: 0, unknown: [] }),
     orthography_get: () => ({
       profile: "# Kanu practical spelling\nGrapheme\tIPA\tFrequency\nsh\tʃ\t12\nng\tŋ\t9\nch\tt͡ʃ\t7\nj\tdʒ\t4\ny\tj\t6\n^h\tʔ\t3\ne\tɛ\t20\no\tɔ\t18\nx\tNULL\t1\n",

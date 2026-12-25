@@ -1183,6 +1183,18 @@ The **Signs** panel (open it with **Ctrl+K**, **Show Signs**) asks of a script t
   - An alphabet gets no grid, because its signs are not syllables.
 - **Copy table** copies the inventory.
 
+### See which words keep to a place in the line
+
+The **Line positions** panel (in Glyphs, a tab beside Signs; in Tongues, press **Ctrl+K** and choose **Show Line positions**) finds words and signs that keep to the start or the end of lines, or to the top line of a page. In a script nobody can read, such a word may be a heading, a list mark, a filler or a unit after a number. In the Linear B tablets, the word for "seed" ends lines because a number follows it.
+
+1. Transcribe or import the text with one line of writing in each segment, and one page in each text. Voynich transliterations come in this way.
+2. Choose the track, the place (**First in the line**, **Last in the line** or **On the top line of the page**) and what to compare: whole words, or the signs that begin or end a word.
+3. Read the list. **There** is how often the item stands in that place, and **Expected** how often it would if the words of each line stood in any order. **Chance** already allows for how many items were compared. Only items past chance are listed; **Copy table** has all of them.
+
+- Capitals are read as small letters, since many texts begin a line with a capital by rule. A line that repeats another word for word counts once.
+- The line above the list compares the length of words at both ends of a line. When a writer moves down because a word does not fit, long words begin lines and short ones end them, in any language. wugs says so when it sees that pattern. Take care then with a long word that begins lines, or a short one that ends them.
+- A line broken off at the edge does not show its real first or last word. Leave such lines out, or put them on a track of their own.
+
 ### Open a transliteration of the Voynich manuscript
 
 wugs reads IVTFF, the format every published transliteration of the Voynich manuscript is kept in. Download one from René Zandbergen's site (voynich.nu, under *Transliteration*), then use **Import a file…** in the Texts panel. wugs itself carries no transliteration.
