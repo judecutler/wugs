@@ -500,6 +500,41 @@ def main():
                 failures.append("Timeline: undoing a split into texts left the text's own part set")
             run.page.evaluate("() => window.__restoreTime()")
             tl.locator("button", has_text="Fit").click()
+            # An ELAN file's dependent tiers: annotations with no times stand over what they belong to.
+            run.page.evaluate("async () => { window.__WUGS_ELAN__ = true; await (await import('/src/store.ts')).refreshText(); }")
+            run.page.wait_for_timeout(400)
+            run.shot("state-timeline-elan", tl)
+            canvas = tl.locator("canvas").first
+            box = canvas.bounding_box()
+            # The second sentence has no translation yet: a double-click under it writes one.
+            at = run.page.evaluate("""async () => {
+              const s = (await import('/src/store.ts')).getState().text;
+              const u = s.segments.filter((x) => x.tier === s.tiers[0].id);
+              const end = Math.max(...u.map((x) => x.endMs)) + 2000;
+              return { mid: (u[1].startMs + u[1].endMs) / 2, id: u[1].id, end };
+            }""")
+            # Four tracks do not fit here: the wheel over their names scrolls them, the waveform stays.
+            names = tl.locator(".tl-gutter-window").bounding_box()
+            run.page.mouse.move(names["x"] + 40, names["y"] + 20)
+            run.page.mouse.wheel(0, 2000)
+            run.page.wait_for_timeout(300)
+            lane_y = run.page.evaluate("""() => {
+              const rows = [...document.querySelectorAll('.panel-timeline .tl-gutter-tier')].filter((e) => e.textContent.includes('free translation'));
+              const r = rows[0].getBoundingClientRect();
+              return r.top + r.height / 2;
+            }""")
+            total = max(20000, at["end"])
+            run.page.mouse.dblclick(box["x"] + box["width"] * at["mid"] / total, lane_y)
+            field = tl.locator("input.tl-edit")
+            field.wait_for()
+            field.fill("Three, four.")
+            field.press("Enter")
+            run.page.wait_for_timeout(500)
+            under = run.page.evaluate("window.__WUGS_UNDER__") or {}
+            if under.get("segmentId") != at["id"] or under.get("tierId") != "el-free" or under.get("content") != "Three, four.":
+                failures.append(f"Timeline: a double-click on a dependent track wrote {under}, not a translation of {at['id']}")
+            run.shot("state-timeline-elan-added", tl)
+            run.page.evaluate("async () => { window.__WUGS_ELAN__ = false; window.__WUGS_UNDER__ = null; await (await import('/src/store.ts')).refreshText(); }")
             # A text renamed; one chosen, deleted and brought back by Undo.
             run.front("texts", "Texts")
             tx = run.page.locator(".panel-texts .texts-box")

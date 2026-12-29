@@ -2183,4 +2183,31 @@ mod tests {
         utf16.extend([0x3D, 0xD8]); // half a surrogate pair, cut at the sniffing limit
         assert_eq!(detect(Path::new("dict.txt"), &utf16), Some(Format::Toolbox));
     }
+
+    /// The Timeline stands a dependent annotation under its parent, so an
+    /// ELAN file's symbolic tiers and annotations must say what they hang from.
+    #[test]
+    fn an_elan_file_s_dependent_tiers_say_what_they_hang_from() {
+        let dir = std::env::temp_dir().join(format!("wugs-elan-tiers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s: Session = None;
+        session::create_project(&mut s, &dir.join("p").to_string_lossy(), "tester").unwrap();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../crates/wugs-elan/tests/fixtures/sample.eaf");
+        let r = import_file(&mut s, &file.to_string_lossy()).unwrap();
+        let text = r.text.clone().expect("a text");
+        let d = session::get_text(&mut s, &text).unwrap();
+        let hanging: Vec<&session::TierRow> = d.tiers.iter().filter(|t| t.kind.as_deref().is_some_and(|k| k.starts_with("symbolic"))).collect();
+        assert!(!hanging.is_empty(), "the sample has symbolic tiers");
+        let mut seen = 0;
+        for t in hanging {
+            assert!(d.tiers.iter().any(|x| Some(&x.id) == t.parent.as_ref()), "«{}» names its parent tier", t.name);
+            for seg in d.segments.iter().filter(|x| x.tier == t.id) {
+                seen += 1;
+                assert!(d.segments.iter().any(|x| Some(&x.id) == seg.parent.as_ref()), "«{}» names its parent", seg.content);
+            }
+        }
+        assert!(seen > 0);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

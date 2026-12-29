@@ -455,7 +455,10 @@ form.inline input { flex: 1; min-width: 0; }
 .tl-transport button:not(.tl-icon):hover { background-color: var(--surface-raised); border-color: var(--line); }
 .tl-gutter-add { position: absolute; left: 6px; right: 6px; }
 .tl-gutter-add select, .tl-gutter-add input { width: 100%; font-size: var(--text-xs); }
+.tl-gutter-window { position: absolute; left: 0; right: 0; bottom: 0; overflow: clip; }
+.tl-gutter-lanes { position: relative; height: 100%; }
 .tl-body { flex: 1; min-width: 0; position: relative; }
+.tl-lane-bar { position: absolute; right: 0; bottom: 0; width: 14px; overflow-x: hidden; overflow-y: auto; z-index: 4; }
 .tl-wrap { position: absolute; inset: 0; outline: none; }
 .tl-wrap:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .tl-canvas { position: absolute; inset: 0; display: block; }

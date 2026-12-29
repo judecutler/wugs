@@ -390,6 +390,14 @@ export const timelinePanel: PanelDef = {
     const unprovide = provide("timeline", timelineCommands);
 
     const gutter = h("div", { className: "tl-gutter" });
+    // The track headers scroll with the tracks; the recording's stays.
+    const headers = h("div", { className: "tl-gutter-lanes" });
+    const gutterLanes = h("div", { className: "tl-gutter-window" }, headers);
+    gutterLanes.style.top = `${RULER_H + WAVE_H}px`;
+    gutterLanes.addEventListener("wheel", (ev) => {
+      ev.preventDefault();
+      view?.scrollLanes(ev.deltaY);
+    }, { passive: false });
     const body = h("div", { className: "tl-body" });
     const main = h("div", { className: "tl-main" }, gutter, body);
 
@@ -622,6 +630,9 @@ export const timelinePanel: PanelDef = {
       const muteButton = toggleButton("mute", v.muted, "muted", "sound", "Mute the recording", () => v.toggleMute());
       gutter.replaceChildren(
         placed("tl-gutter-wave", RULER_H, WAVE_H, h("span", { className: "tl-track-name", textContent: "Recording" }), h("span", { className: "tl-track-toggles" }, muteButton)),
+        gutterLanes,
+      );
+      headers.replaceChildren(
         ...rows.map((row, i) => {
           const tierId = row.tierId;
           const toggles =
@@ -635,12 +646,12 @@ export const timelinePanel: PanelDef = {
                 );
           const nameEl = h("span", { className: "tl-track-name", textContent: row.name, title: `${row.name}: double-click to rename it or say what language it is in` });
           if (tierId !== null) nameEl.ondblclick = () => editTrack(tierId);
-          const div = placed("tl-gutter-tier", RULER_H + WAVE_H + i * TIER_H, TIER_H, nameEl, toggles);
+          const div = placed("tl-gutter-tier", i * TIER_H, TIER_H, nameEl, toggles);
           div.classList.toggle("is-hidden", row.hidden);
           div.classList.toggle("is-locked", row.locked);
           return div;
         }),
-        placed("tl-gutter-add", RULER_H + WAVE_H + rows.length * TIER_H + 6, null, addTrackControl()),
+        placed("tl-gutter-add", rows.length * TIER_H + 6, null, addTrackControl()),
       );
       if (focused !== undefined) gutter.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
     }
@@ -690,6 +701,7 @@ export const timelinePanel: PanelDef = {
         };
         view.onEditStateChange = updateEditButtons;
         view.onTracksChange = drawGutter;
+        view.onLaneScroll = (px) => (headers.style.transform = px === 0 ? "" : `translateY(${-px}px)`);
         body.replaceChildren(view.element);
         el.replaceChildren(toolbar, transport, shiftRow, textRow, trackRow, praat.review, main);
         cancelAnimationFrame(tick);

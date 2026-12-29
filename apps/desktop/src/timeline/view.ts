@@ -8,6 +8,7 @@ import { SpectrogramLayer } from "./spectrogram-layer";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   addSegment,
+  addTranslation,
   autoSegment,
   roughTime,
   roughUntime,
@@ -35,6 +36,7 @@ import { tint } from "../assist/logic";
 import { crossedDragThreshold, dragEdge, grabOffset, hitTest, DRAG_PX, type Edge, type Hit } from "./gestures";
 import { laneBounds, snapDragged, snapRange, type Span } from "./snap";
 import { editRules, roughLines, type EditRules, type Granularity } from "./edit-rules";
+import { fixedWhy, followsWhy, hangs, hostAt, placed, timedTrack, type Placed } from "./placed";
 import { checkOf, edgeEntry, UndoHistory, type SegmentCheck, type UndoEntry, type UndoStack } from "./undo";
 import { StripCache } from "./strips";
 import { nextGap, uncovered } from "./gaps";
@@ -42,6 +44,8 @@ import { inside, splitBlocker, splitDone } from "./split-text";
 import { editBlocker, NO_TRACKS, parseTracks, shuttle, toggleHidden, toggleLocked, toggleMuted, tracksKey, pxPerSecToSlider, sliderToPxPerSec, type Tracks } from "./tracks";
 import { THEME_EVENT } from "../theme/theme";
 import {
+  laneInView,
+  maxLaneScroll,
   clamp,
   fitPxPerSec,
   MAX_PX_PER_SEC,
@@ -73,7 +77,9 @@ const warnFindings = (lines: string[]) => {
   if (lines.length > 0) showToast({ tone: "warn", lines });
 };
 
-export type Lane = { tierId: string | null; name: string; segments: SegmentRow[] };
+/** Room under the last track for the "Add track" control. */
+export const ADD_ROW_H = 44;
+export type Lane = { tierId: string | null; name: string; segments: Placed[] };
 
 type Drag =
   | { kind: "maybe-pan"; startX: number; downMs: number }
@@ -230,7 +236,9 @@ export class TimelineView {
   private colors = { line: "#e7dbb2", ink: "#1b1a17", muted: "#625b4a", accent: "#00718a", selectedBox: "#d6f3f9", unsure: "rgba(214, 170, 40, 0.28)", veryUnsure: "rgba(196, 64, 48, 0.22)", wave: "#00819a", box: "#fffdf4", warn: "#8a5a00", page: "#fff8de", overlay: "rgba(31, 29, 26, 0.82)", overlayInk: "#ffffff", mono: "monospace" };
 
   constructor() {
-    this.element = h("div", { className: "tl-wrap", tabIndex: 0 }, this.canvas, this.editBox, this.confirmBar);
+    this.element = h("div", { className: "tl-wrap", tabIndex: 0 }, this.canvas, this.laneBar, this.editBox, this.confirmBar);
+    this.laneBar.style.top = `${RULER_H + WAVE_H}px`;
+    this.laneBar.addEventListener("scroll", () => this.setLaneScroll(this.laneBar.scrollTop));
     const ctx = this.canvas.getContext("2d");
     if (ctx === null) throw new Error("no 2d canvas context");
     this.ctx = ctx;
@@ -318,8 +326,8 @@ export class TimelineView {
     if (this.confirmFor !== null && (!sameText || text?.segments.some((x) => x.id === this.confirmFor) !== true)) this.closeConfirm();
     this.lanes = [];
     if (text !== null) {
-      const byTier = new Map<string, SegmentRow[]>();
-      for (const seg of text.segments) {
+      const byTier = new Map<string, Placed[]>();
+      for (const seg of placed(text.segments)) {
         if (seg.startMs === null || seg.endMs === null) continue;
         const list = byTier.get(seg.tier);
         if (list === undefined) byTier.set(seg.tier, [seg]);
@@ -334,6 +342,8 @@ export class TimelineView {
         this.lanes.push({ tierId: tier.id, name: tier.name, segments: byTier.get(tier.id) ?? [] });
       }
     }
+    if (!sameText) this.setLaneScroll(0);
+    this.fitLaneBar();
     this.fitDuration();
     if (!sameText && text !== null) this.showOwnPart();
     this.onEditStateChange();
@@ -430,6 +440,18 @@ export class TimelineView {
   /** Why segments on this lane cannot change now, or null. */
   private laneBlock(lane: Lane | null | undefined): string | null {
     return lane === null || lane === undefined || lane.tierId === null ? null : editBlocker(this.tracks, lane.tierId, lane.name);
+  }
+
+  /** Why nothing can be drawn on this lane, or null: locked, hidden, or a
+   * track whose annotations take their times from another. */
+  private drawBlock(lane: Lane | null | undefined): string | null {
+    const tiers = this.text?.tiers ?? [];
+    return this.laneBlock(lane) ?? followsWhy(tiers.find((t) => t.id === lane?.tierId), tiers);
+  }
+
+  /** Why this segment's times cannot change, or null. */
+  private fixed(seg: Placed): string | null {
+    return fixedWhy(seg, this.text?.segments ?? [], this.text?.tiers ?? []);
   }
 
   private isHidden(lane: Lane): boolean {
@@ -551,6 +573,41 @@ export class TimelineView {
     this.setVp({ ...this.vp(), durationMs: duration });
   }
 
+  // ---------------------------------------------------- tracks that do not fit
+
+  /** How far the tracks are scrolled down, px; the ruler and waveform stay. */
+  private laneScroll = 0;
+  /** The native scrollbar beside the tracks; its position is `laneScroll`. */
+  private laneBar = h("div", { className: "tl-lane-bar", hidden: true }, h("div"));
+  /** The panel moves its track headers along. */
+  onLaneScroll: (px: number) => void = () => {};
+
+  private laneRoom(): number {
+    return this.element.getBoundingClientRect().height - RULER_H - WAVE_H;
+  }
+
+  private fitLaneBar(): void {
+    const max = maxLaneScroll(this.lanes.length, TIER_H, ADD_ROW_H, this.laneRoom());
+    const inner = this.laneBar.firstElementChild as HTMLElement;
+    this.laneBar.hidden = max === 0;
+    inner.style.height = `${this.laneRoom() + max}px`;
+    if (this.laneScroll > max || max === 0) this.setLaneScroll(max === 0 ? 0 : max);
+  }
+
+  private setLaneScroll(px: number): void {
+    const to = Math.max(0, Math.min(px, maxLaneScroll(this.lanes.length, TIER_H, ADD_ROW_H, this.laneRoom())));
+    if (this.laneBar.scrollTop !== to) this.laneBar.scrollTop = to;
+    if (to === this.laneScroll) return;
+    // The text box is placed over its segment, so it goes before the tracks move.
+    if (this.editing !== null) this.closeEditor(true);
+    this.laneScroll = to;
+    this.onLaneScroll(to);
+  }
+
+  scrollLanes(byPx: number): void {
+    this.setLaneScroll(this.laneScroll + byPx);
+  }
+
   /** Set while `picture` draws: no playhead, selection, machine tints or drafts. */
   private forPicture = false;
   /** Where the pointer is over the waveform band, for the analysis readout. */
@@ -614,6 +671,7 @@ export class TimelineView {
     this.canvas.style.height = `${hgt}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.setVp({ ...this.vp(), widthPx: w });
+    this.fitLaneBar();
     // Setting the canvas size clears it, and this runs after the frame's
     // draw: draw again now, or the frame paints blank.
     this.draw();
@@ -734,10 +792,15 @@ export class TimelineView {
 
   private drawLanes(v: Viewport): void {
     const ctx = this.ctx;
+    const scroll = this.forPicture ? 0 : this.laneScroll;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, RULER_H + WAVE_H + (scroll > 0 ? 1 : 0), v.widthPx, this.canvas.height);
+    ctx.clip();
     for (let i = 0; i < this.lanes.length; i++) {
       const lane = this.lanes[i];
       if (lane === undefined) continue;
-      const top = RULER_H + WAVE_H + i * TIER_H;
+      const top = RULER_H + WAVE_H + i * TIER_H - scroll;
       ctx.strokeStyle = this.colors.line;
       ctx.beginPath();
       ctx.moveTo(0, top + TIER_H + 0.5);
@@ -759,6 +822,7 @@ export class TimelineView {
         ctx.fillRect(x0, top + 4, x1 - x0, TIER_H - 8);
       }
     }
+    ctx.restore();
   }
 
   private drawSegment(v: Viewport, seg: SegmentRow, top: number): void {
@@ -845,15 +909,18 @@ export class TimelineView {
   // --------------------------------------------------------- interaction
 
   private laneAt(y: number): number {
-    const i = Math.floor((y - RULER_H - WAVE_H) / TIER_H);
+    if (y < RULER_H + WAVE_H) return -1;
+    const i = Math.floor((y - RULER_H - WAVE_H + this.laneScroll) / TIER_H);
     return i >= 0 && i < this.lanes.length ? i : -1;
   }
 
-  private hitAt(lane: Lane, x: number): { hit: Hit; seg: SegmentRow } | null {
+  private hitAt(lane: Lane, x: number): { hit: Hit; seg: Placed } | null {
     if (this.isHidden(lane)) return null;
     const hit = hitTest(this.vp(), lane.segments, x);
     const seg = hit === null ? undefined : lane.segments.find((c) => c.id === hit.id);
-    return hit === null || seg === undefined ? null : { hit, seg };
+    if (hit === null || seg === undefined) return null;
+    // Nothing to grab at the edge of one that follows another.
+    return { hit: seg.follows === undefined ? hit : { kind: "body", id: hit.id }, seg };
   }
 
   private wireMouse(): void {
@@ -866,7 +933,9 @@ export class TimelineView {
       ev.preventDefault();
       this.interacted = true;
       const { x } = pos(ev);
-      if (ev.shiftKey) {
+      if (ev.altKey) {
+        this.scrollLanes(ev.deltaY);
+      } else if (ev.shiftKey) {
         this.setVp(pan(this.vp(), ev.deltaY !== 0 ? ev.deltaY : ev.deltaX));
       } else {
         this.setVp(zoomAround(this.vp(), x, Math.exp(-ev.deltaY * 0.0022)));
@@ -912,7 +981,8 @@ export class TimelineView {
         return;
       }
       this.select(null);
-      this.drag = why !== null ? { kind: "refused", why, startX: x, downMs: tMs, told: false } : { kind: "maybe-create", lane: laneIdx, startX: x, anchorMs: tMs };
+      const undrawn = this.drawBlock(lane);
+      this.drag = undrawn !== null ? { kind: "refused", why: undrawn, startX: x, downMs: tMs, told: false } : { kind: "maybe-create", lane: laneIdx, startX: x, anchorMs: tMs };
     });
 
     this.windowMoves = (ev) => {
@@ -1003,10 +1073,19 @@ export class TimelineView {
       const lane = laneIdx === -1 ? undefined : this.lanes[laneIdx];
       if (lane === undefined) return;
       const seg = this.hitAt(lane, x)?.seg;
-      if (seg === undefined) return;
+      const tier = this.text?.tiers.find((t) => t.id === lane.tierId);
+      if (seg === undefined && !hangs(tier)) return;
       const why = this.laneBlock(lane);
-      if (why !== null) showToast({ tone: "info", lines: [why] });
-      else this.openEditor(seg, laneIdx);
+      if (why !== null) {
+        showToast({ tone: "info", lines: [why] });
+      } else if (seg !== undefined) {
+        this.openEditor(seg, laneIdx);
+      } else {
+        // Empty space on a dependent track: a new annotation of the segment above it.
+        const host = hostAt(tier, this.lanes.flatMap((l) => l.segments), xToTime(this.vp(), x));
+        if (host === null) showToast({ tone: "info", lines: [followsWhy(tier, this.text?.tiers ?? []) ?? ""] });
+        else this.openEditor({ ...host, id: "", tier: lane.tierId ?? "", content: "", parent: host.id, follows: host.id, machine: null }, laneIdx);
+      }
     });
   }
 
@@ -1108,6 +1187,8 @@ export class TimelineView {
     if (this.selfSelecting || this.selected === null) return;
     const seg = this.findSegment(this.selected);
     if (seg === null || seg.startMs === null || seg.endMs === null) return;
+    const lane = this.lanes.findIndex((l) => l.tierId === seg.tier);
+    if (lane >= 0 && this.laneRoom() > TIER_H) this.setLaneScroll(laneInView(lane, TIER_H, this.laneScroll, this.laneRoom()));
     const v = this.vp();
     const span = visibleSpanMs(v);
     if (seg.startMs >= v.t0Ms && seg.endMs <= v.t0Ms + span) return;
@@ -1132,7 +1213,8 @@ export class TimelineView {
     if (text === null) return -1;
     const sel = this.selected === null ? null : this.findSegment(this.selected);
     if (sel !== null) {
-      const i = this.lanes.findIndex((l) => l.tierId === sel.tier);
+      const own = timedTrack(sel.tier, text.tiers);
+      const i = this.lanes.findIndex((l) => l.tierId === own);
       if (i >= 0) return i;
     }
     const utt = this.lanes.findIndex((l) => text.tiers.some((t) => t.id === l.tierId && t.utterance === true));
@@ -1149,7 +1231,7 @@ export class TimelineView {
     const laneIdx = this.tapLane();
     const lane = this.lanes[laneIdx];
     if (lane === undefined) return;
-    const why = this.laneBlock(lane);
+    const why = this.drawBlock(lane);
     if (why !== null) {
       showToast({ tone: "info", lines: [why] });
       return;
@@ -1347,7 +1429,7 @@ export class TimelineView {
     const id = this.selected;
     const seg = id === null ? null : this.findSegment(id);
     const lane = seg === null ? null : this.laneOf(seg);
-    const why = this.laneBlock(lane);
+    const why = this.laneBlock(lane) ?? (seg === null ? null : this.fixed(seg));
     if (why !== null) return { split: why, merge: why, next: null };
     return editRules(this.info !== null, seg, lane?.segments ?? []);
   }
@@ -1457,6 +1539,11 @@ export class TimelineView {
     const seg = id === null ? null : this.findSegment(id);
     if (this.nudging || text === null || seg === null || seg.startMs === null || seg.endMs === null) return;
     if (this.refuseSelected()) return;
+    const still = this.fixed(seg);
+    if (still !== null) {
+      showToast({ tone: "info", lines: [still] });
+      return;
+    }
     const was = edge === "start" ? seg.startMs : seg.endMs;
     const now =
       edge === "start" ? Math.max(0, Math.min(seg.startMs + deltaMs, seg.endMs - MIN_SEGMENT_MS)) : Math.max(seg.startMs + MIN_SEGMENT_MS, seg.endMs + deltaMs);
@@ -1488,9 +1575,9 @@ export class TimelineView {
     if (text === null) return;
     const sel = this.selected === null ? null : this.findSegment(this.selected);
     // No selection: null, and the session picks the utterance tier it uses everywhere.
-    const tierId = sel?.tier ?? null;
+    const tierId = sel === null ? null : timedTrack(sel.tier, text.tiers);
     const target = this.lanes.find((l) => (tierId !== null ? l.tierId === tierId : text.tiers.some((t) => t.id === l.tierId && t.utterance === true)));
-    const why = this.laneBlock(target);
+    const why = this.drawBlock(target);
     if (why !== null) {
       showToast({ tone: "info", lines: [why] });
       return;
@@ -1559,9 +1646,9 @@ export class TimelineView {
     const text = this.text;
     if (text === null) return;
     const sel = this.selected === null ? null : this.findSegment(this.selected);
-    const tierId = sel?.tier ?? null;
+    const tierId = sel === null ? null : timedTrack(sel.tier, text.tiers);
     const target = this.lanes.find((l) => (tierId !== null ? l.tierId === tierId : text.tiers.some((t) => t.id === l.tierId && t.utterance === true)));
-    const why = this.laneBlock(target);
+    const why = this.drawBlock(target);
     if (why !== null) {
       showToast({ tone: "info", lines: [why] });
       return;
@@ -1619,7 +1706,8 @@ export class TimelineView {
     const text = this.text;
     if (text === null) return null;
     const sel = this.selected === null ? null : this.findSegment(this.selected);
-    const tier = sel !== null ? text.tiers.find((t) => t.id === sel.tier) : text.tiers.find((t) => t.utterance === true);
+    const own = sel === null ? null : timedTrack(sel.tier, text.tiers);
+    const tier = own !== null ? text.tiers.find((t) => t.id === own) : text.tiers.find((t) => t.utterance === true);
     return tier === undefined ? null : { id: tier.id, name: tier.name };
   }
 
@@ -1632,7 +1720,7 @@ export class TimelineView {
     const text = this.text;
     const target = this.editTrack();
     if (text === null || target === null) return;
-    const why = this.laneBlock(this.lanes.find((l) => l.tierId === target.id));
+    const why = this.drawBlock(this.lanes.find((l) => l.tierId === target.id));
     if (why !== null) {
       showToast({ tone: "info", lines: [why] });
       return;
@@ -1668,7 +1756,7 @@ export class TimelineView {
     }
   }
 
-  private findSegment(id: string): SegmentRow | null {
+  private findSegment(id: string): Placed | null {
     for (const lane of this.lanes) {
       for (const seg of lane.segments) if (seg.id === id) return seg;
     }
@@ -1677,7 +1765,7 @@ export class TimelineView {
 
   // -------------------------------------------------------- content edit
 
-  private openEditor(seg: SegmentRow, laneIdx: number): void {
+  private openEditor(seg: Placed, laneIdx: number): void {
     if (seg.startMs === null || seg.endMs === null) return;
     const v = this.vp();
     const x0 = Math.max(0, timeToX(v, seg.startMs));
@@ -1686,7 +1774,7 @@ export class TimelineView {
     const box = this.editBox;
     box.value = seg.content;
     box.style.left = `${x0}px`;
-    box.style.top = `${RULER_H + WAVE_H + laneIdx * TIER_H + 8}px`;
+    box.style.top = `${RULER_H + WAVE_H + laneIdx * TIER_H + 8 - this.laneScroll}px`;
     box.style.width = `${Math.max(120, x1 - x0)}px`;
     box.hidden = false;
     box.focus();
@@ -1704,6 +1792,29 @@ export class TimelineView {
     box.onblur = () => this.closeEditor(true);
   }
 
+  /** A new annotation on a dependent track, under the segment it belongs to. */
+  private async addUnder(host: string, tierId: string, content: string): Promise<void> {
+    const text = this.text;
+    if (text === null) return;
+    const stack = this.history();
+    try {
+      const id = await addTranslation({ textId: text.id, tierId, segmentId: host, content });
+      let expect: SegmentCheck[] = [{ id, deleted: false, content }];
+      stack?.push({
+        label: "new annotation",
+        undo: async () => void (await deleteSegments({ textId: text.id, expect, keepChanged: false })),
+        redo: async () => {
+          expect = (await restoreSegments({ textId: text.id, segmentIds: [id] })).states.map((st) => checkOf(st));
+        },
+      });
+      await this.afterEdit();
+      this.select(id);
+    } catch (e) {
+      showToast({ tone: "error", lines: [errorText(e)] });
+      await refreshText();
+    }
+  }
+
   private closeEditor(save: boolean): void {
     const seg = this.editing;
     if (seg === null) return;
@@ -1713,6 +1824,10 @@ export class TimelineView {
     this.editBox.hidden = true;
     const text = this.text;
     if (!save || text === null || value === seg.content) return;
+    if (seg.id === "") {
+      if (seg.parent && value.trim() !== "") void this.track(this.addUnder(seg.parent, seg.tier, value.trim()));
+      return;
+    }
     const was = seg.content;
     seg.content = value;
     const stack = this.history();

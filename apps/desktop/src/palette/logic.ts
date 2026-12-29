@@ -100,6 +100,7 @@ export const SHORTCUTS: { where: string; keys: [string, string][] }[] = [
       ["Ctrl+Z", "Undo"],
       ["Ctrl+Shift+Z or Ctrl+Y", "Redo"],
       ["Alt + drag", "Place an edge without snapping"],
+      ["Alt + wheel", "Scroll the tracks when they do not all fit"],
     ],
   },
   {
