@@ -1027,12 +1027,14 @@ All of these are in the **Texts** panel, under **Import and export**.
 
 ### Import files from ELAN, FLEx, Praat and other tools
 
+You can import an ELAN file, a FLEx file, a Praat TextGrid and the other files listed below.
+
 1. Click **Import a file…**.
 2. Choose the file. To bring in several, hold Ctrl (Cmd on a Mac) while you click them; one message then sums them up.
 
 Or drop the file anywhere on the wugs window.
 
-wugs reads these formats:
+### The formats wugs reads
 
 - ELAN `.eaf`: each tier becomes a track (see [Glossing kept in ELAN tiers](#glossing-kept-in-elan-tiers)).
 - FLEx `.flextext` and LIFT `.lift`
