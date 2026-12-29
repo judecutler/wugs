@@ -177,7 +177,8 @@ CREATE TABLE IF NOT EXISTS text_updates(
   resolved TEXT NOT NULL DEFAULT 'null',
   PRIMARY KEY(target, field, op_id)
 );
-CREATE INDEX IF NOT EXISTS fields_by_value ON fields(field, value);
+-- The same index as fields_lookup, which caches made before 2026-12-30 hold twice.
+DROP INDEX IF EXISTS fields_by_value;
 -- Fields whose stored loro updates do not merge as a set (e.g. colliding op
 -- ids after a crash). Updates only accumulate, so once the full set fails
 -- it keeps failing: the field's text-edits take the LWW path, conflict like
@@ -329,7 +330,7 @@ impl Projection {
     /// is wiped like an old-schema one and `wiped` asks for a replay.
     pub fn open(path: &str, normalizer: Option<Box<dyn wugs_model::Normalizer>>) -> Result<Projection, String> {
         let db = Db::open(path)?;
-        db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;PRAGMA cache_size=-65536;")?;
         let wiped = Projection::migrate(&db, CACHE_SCHEMA * 2 + i64::from(normalizer.is_some()))?;
         db.exec(SCHEMA)?;
         Ok(Projection { merger: None, normalizer, wiped, db })
@@ -1073,6 +1074,21 @@ impl Projection {
         )?;
         // A child token, live or not: without one and without a token list,
         // the segment's words are its content split (no members view needed).
+        // A whole corpus is built faster when its index by word is made once,
+        // from all the words, than kept in step with every one of them.
+        let whole = dirty.len() >= 1000 && self.count("corpus_segments")? == 0;
+        if whole {
+            self.db.exec("DROP INDEX IF EXISTS corpus_words_key")?;
+        }
+        // A segment's visible tokens in order, each with its form and what
+        // marks it as punctuation, in one query.
+        let mut tokens_of = self.db.prepare(
+            "SELECT m.child, f.value, k.value, x.value FROM members m
+               LEFT JOIN fields f ON f.target=m.child AND f.field='form'
+               LEFT JOIN fields k ON k.target=m.child AND k.field='kind'
+               LEFT JOIN fields x ON x.target=m.child AND x.field='x.flex.kind'
+              WHERE m.parent_ref=?1 ORDER BY m.ord, m.child",
+        )?;
         let mut has_child = self.db.prepare("SELECT 1 FROM fields WHERE field='segment' AND value=?1 LIMIT 1")?;
         for seg in dirty {
             del_words.bind_text(1, seg)?;
@@ -1106,17 +1122,26 @@ impl Projection {
             let (Some(text), Some(tier)) = (text, tier) else {
                 continue;
             };
-            has_child.bind_text(1, &Value::str(seg).to_json())?;
+            let parent_ref = Value::str(seg).to_json();
+            has_child.bind_text(1, &parent_ref)?;
             let children = has_child.step()?;
             has_child.reset();
-            let mut tokens = if listed || children { self.members(seg)? } else { Vec::new() };
-            // FLEx and CoNLL-U keep punctuation as tokens of their own; they are not words.
-            tokens.retain(|t| !self.is_punct_token(t));
-            let words: Vec<String> = if tokens.is_empty() {
-                wugs_model::words_of(&content)
-            } else {
-                tokens.iter().map(|t| self.field_str(t, "form").map(Option::unwrap_or_default)).collect::<Result<_, _>>()?
-            };
+            let mut words: Vec<String> = Vec::new();
+            if listed || children {
+                let text = |j: Option<String>| j.and_then(|j| json::parse(&j).ok()).and_then(|v| v.as_str().map(str::to_string));
+                tokens_of.bind_text(1, &parent_ref)?;
+                while tokens_of.step()? {
+                    // FLEx and CoNLL-U keep punctuation as tokens of their own; they are not words.
+                    // (`is_punct_token`, read here with the form.)
+                    if [2, 3].iter().all(|i| text(tokens_of.col_opt_text(*i)).as_deref() != Some("punct")) {
+                        words.push(text(tokens_of.col_opt_text(1)).unwrap_or_default());
+                    }
+                }
+                tokens_of.reset();
+            }
+            if words.is_empty() {
+                words = wugs_model::words_of(&content);
+            }
             add_seg.bind_text(1, seg)?;
             add_seg.bind_text(2, &text)?;
             add_seg.bind_text(3, &tier)?;
@@ -1137,6 +1162,9 @@ impl Projection {
                 add_word.step()?;
                 add_word.reset();
             }
+        }
+        if whole {
+            self.db.exec("CREATE INDEX IF NOT EXISTS corpus_words_key ON corpus_words(key)")?;
         }
         self.db.exec("DELETE FROM corpus_dirty")
     }
