@@ -294,7 +294,8 @@ mod tests {
         assert!(export_tables(&mut s, &out, "2026-12-30", true).unwrap().path.ends_with("wugs-data-2026-12-30-2"));
 
         // The starters run on it, and keep the words that look like missing values.
-        if run("python3", &["-c", "import pandas"], at).is_some_and(|_| true) {
+        let has_pandas = Command::new("python3").args(["-c", "import pandas"]).output().is_ok_and(|o| o.status.success());
+        if has_pandas {
             let said = run("python3", &["-c", &format!("{PY}\nprint(sorted(set(words['word_key'])))\nprint(len(found), look_for)")], at).unwrap();
             assert!(said.contains("'na'") && said.contains("'null'") && said.contains("'nan'"), "{said}");
         }
