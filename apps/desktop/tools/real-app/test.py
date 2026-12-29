@@ -101,6 +101,10 @@ def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, file
         const { placed } = await import('/src/timeline/placed.ts'); const s = store.getState().text; const over = placed(s.segments).filter((x) => x.follows);
         // One translation removed, so there is an empty place to write in.
         const tier = s.tiers.find((x) => x.kind === 'symbolic-association'); const gone = s.segments.find((x) => x.tier === tier.id); await api.deleteSegment({ textId: s.id, segmentId: gone.id }); await store.refreshText(); await press(t, 'Fit');
+        // The names stand beside their tracks, scrolled or not, whatever text was here before.
+        const bar = t.querySelector('.tl-lane-bar'); const off = () => Math.round(t.querySelector('.tl-gutter-tier').getBoundingClientRect().top - t.querySelector('canvas').getBoundingClientRect().top - 132 + bar.scrollTop);
+        if (off() !== 0) throw new Error(`the names are ${off()} px from their tracks`);
+        if (!bar.hidden) { bar.scrollTop = 9999; await wait(200); if (bar.scrollTop === 0 || off() !== 0) throw new Error(`the tracks do not scroll: ${bar.scrollTop}, ${off()}`); bar.scrollTop = 48 * s.tiers.indexOf(tier); await wait(200); }
         const spot = () => { const r = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); return `${r.top} ${r.height}`; };
         for (let was = '', still = 0; still < 10; still = spot() === was ? still + 1 : 0) { was = spot(); await wait(100); }
         const seen = () => { const c = t.querySelector('canvas').getBoundingClientRect(); const b = t.querySelector('.tl-lane-bar'); return { spot: spot(), canvas: [c.left, c.top, c.width, c.height], bar: [b.scrollTop, b.scrollHeight, b.clientHeight, b.hidden], rows: [...t.querySelectorAll('.tl-gutter-tier')].map((r) => [r.textContent, r.getBoundingClientRect().top]) }; };

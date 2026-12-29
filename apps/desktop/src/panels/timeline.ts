@@ -732,6 +732,8 @@ export const timelinePanel: PanelDef = {
         };
         view.onEditStateChange = updateEditButtons;
         view.onTracksChange = drawGutter;
+        // A new view starts at its first track, wherever the last one was.
+        headers.style.transform = "";
         view.onLaneScroll = (px) => (headers.style.transform = px === 0 ? "" : `translateY(${-px}px)`);
         body.replaceChildren(view.element);
         el.replaceChildren(toolbar, transport, shiftRow, textRow, trackRow, praat.review, main);

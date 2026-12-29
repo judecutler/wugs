@@ -426,7 +426,7 @@ form.inline input { flex: 1; min-width: 0; }
 /* Timeline (canvas): toolbar on top, fixed tier gutter on the left, one
    canvas filling the rest. The canvas area never scrolls the DOM; panning
    and zooming live in the canvas itself. */
-.panel-timeline { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.panel-timeline { display: flex; flex-direction: column; padding: 0; overflow: hidden auto; }
 .tl-toolbar { display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); background: transparent; }
 .tl-toolbar button { white-space: nowrap; }
 .tl-toolbar .tl-sources { min-width: 0; flex: 0 1 auto; }
@@ -434,7 +434,8 @@ form.inline input { flex: 1; min-width: 0; }
 .tl-toolbar button.active { border-color: var(--accent); background: var(--accent-soft); }
 /* Its buttons wrap among the others, so no row is left half empty. */
 .tl-toolbar .tl-edit-tools, .tl-toolbar .praat-bar { display: contents; }
-.tl-main { display: flex; flex: 1; min-height: 0; }
+/* The ruler, the waveform and one track; a shorter panel scrolls. */
+.tl-main { display: flex; flex: 1 0 auto; min-height: 188px; height: 0; }
 .tl-gutter { position: relative; width: 148px; border-right: 1px solid var(--line); background: var(--emphasis); font-size: var(--text-xs); flex: none; }
 .tl-gutter-wave, .tl-gutter-tier { position: absolute; left: 0; right: 0; display: flex; align-items: flex-start; gap: 4px; padding: 4px 4px 4px 8px; color: var(--chrome-ink); border-bottom: 1px solid var(--line); }
 .tl-gutter-wave { color: var(--muted); }
@@ -462,6 +463,8 @@ form.inline input { flex: 1; min-width: 0; }
 .tl-gutter-lanes { position: relative; height: 100%; }
 .tl-body { flex: 1; min-width: 0; position: relative; }
 .tl-lane-bar { position: absolute; right: 0; bottom: 0; width: 14px; overflow-x: hidden; overflow-y: auto; z-index: 4; }
+/* Windows' scrollbar fills the box; content with no width would not scroll. */
+.tl-lane-bar > div { width: 1px; }
 .tl-wrap { position: absolute; inset: 0; outline: none; }
 .tl-wrap:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .tl-canvas { position: absolute; inset: 0; display: block; }
