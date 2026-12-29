@@ -1,5 +1,6 @@
 // The only module that talks to Rust. Shapes mirror the structs in
 // src-tauri/src/session.rs, which serialize with camelCase field names.
+import { saved } from "./notebook/recent";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SegmentCheck, SegmentState } from "./timeline/undo";
@@ -764,6 +765,14 @@ export const webStop = () => invoke<void>("web_stop");
 export const webClear = () => invoke<import("./gather/logic").Job>("web_clear");
 export const webReview = () => invoke<import("./gather/logic").Review>("web_review");
 export const webImport = (args: { urls: string[] }) => invoke<{ text: string | null; lines: string[] }>("web_import", args);
+type NbView = import("./notebook/logic").Notebook;
+type NbEntry = Omit<import("./notebook/logic").Entry, "id" | "version">;
+export const notebookView = () => invoke<NbView>("notebook_view");
+export const notebookAdd = (args: { entry: NbEntry }) => invoke<NbView>("notebook_add", args);
+export const notebookSet = (args: { id: string; heading: string | null; note: string | null }) => invoke<NbView>("notebook_set", args);
+export const notebookFront = (args: { title: string; by: string }) => invoke<NbView>("notebook_front", args);
+export const notebookMove = (args: { id: string; up: boolean }) => invoke<NbView>("notebook_move", args);
+export const notebookDelete = (args: { id: string; back: boolean }) => invoke<NbView>("notebook_delete", args);
 /** A recording split into two texts; handed back whole to undo it. */
 export type SplitText = { text: string; newText: string; title: string; sentences: number; moved: [string, string][]; before: import("./timeline/split-text").Span | null; ops: number };
 export const splitMoves = (args: { textId: string; atMs: number }) => invoke<number>("split_moves", args);
@@ -877,7 +886,12 @@ export const exportFlashcards = (args: { folder: string; date: string; includeRe
 export const exportWebsite = (args: { folder: string; date: string; includeRestricted: boolean; audio: boolean }) => invoke<import("./cldf/logic").Site>("export_website", args);
 export const exportCldf = (args: { folder: string; date: string; includeRestricted: boolean; audio: boolean }) => invoke<import("./cldf/logic").Published>("export_cldf", args);
 /** Save a document built here (a text's interlinear examples) as a new file in `folder`. */
-export const saveDocument = (args: { folder: string; title: string; extension: string; contents: string }) => invoke<{ path: string; notes: string[] }>("save_document", args);
+export const saveDocument = async (args: { folder: string; title: string; extension: string; contents: string }) => {
+  const r = await invoke<{ path: string; notes: string[] }>("save_document", args);
+  // The Notebook offers to keep a picture that was just saved.
+  saved(args.title, args.extension, args.contents);
+  return r;
+};
 // People and consent (roadmap 61): src-tauri/src/people.rs. Every command returns the whole view.
 /** A term's answer: true agreed, false refused, null not asked. */
 export type PeopleConsent = { id: string; covers: string; terms: [string, boolean | null][]; date: string; evidenceName: string | null; hasEvidence: boolean };

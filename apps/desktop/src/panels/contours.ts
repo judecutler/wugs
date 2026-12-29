@@ -5,7 +5,7 @@
 // categories show as shapes. The numbers come from the acoustic-analysis
 // capability (src-tauri/src/measure.rs), as Measure… writes them. Rules in
 // ../contours/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { errorText, measurePoints, saveDocument } from "../api";
 import { levels, pitchRange, rangeLine, contourNote, contourTable, dashOf, lines, means, POSITIONS, reference, valueRange, type ContourPoint, type Unit } from "../contours/logic";

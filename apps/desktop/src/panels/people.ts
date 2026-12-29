@@ -8,7 +8,7 @@ import { localDay } from "../dates";
 import { emptyState, h } from "../dom";
 import { detailKeys, detailLabel, peopleTsv, termLabel, ROLES, type Answer } from "../people/logic";
 import { consentForm } from "../people/form";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { dataGeneration, getState, showToast } from "../store";
 import type { PanelDef, PanelView } from "./panel";
 

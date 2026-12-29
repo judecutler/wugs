@@ -4,7 +4,7 @@
 // normalized. The numbers come from the acoustic-analysis capability
 // (src-tauri/src/measure.rs), so they match the Timeline's overlays and
 // Measure…'s table. Rules in ../vowels/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { errorText, measurePoints, saveDocument } from "../api";
 import { emptyState, h } from "../dom";

@@ -3,7 +3,7 @@
 // deviation as a bar), a table, and a comparison of two labels (how many
 // times as long, Welch's t-test). Read from the segments' own times, so it
 // needs no recording or analysis. Rules in ../durations/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { errorText, saveDocument } from "../api";
 import { emptyState, h } from "../dom";

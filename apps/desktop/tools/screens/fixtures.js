@@ -532,6 +532,7 @@ const LEXICON = [
     webPage(5, { title: "Naku", reads: "unsure", words: 60 }),
   ];
   const goneTexts = [];
+  const notebook = { title: "", by: "", entries: [] };
   const kitCode = ({ id }) =>
     id === sprint.id
       ? `[kit]\nid = "word-list-sprint"\nname = "Word-list sprint"\nsubtitle = "Elicitation"\nversion = "0.2.0"\ndescription = "Just the word lists, the lexicon and who said what."\n\n[tools]\nenabled = ["elicit", "lexicon", "search", "people"]\n\n[layout]\npanels = [\n  { panel = "elicit" },\n  { panel = "lexicon", place = "right", of = "elicit", width = 420 },\n  { panel = "search", place = "tab", of = "lexicon" },\n  { panel = "people", place = "below", of = "elicit", height = 240 },\n]\nactive = ["elicit"]\n\n[wug]\nbody = "#7a6cd8"\naccessories = ["crown", "scroll", "glasses"]\ncolours = { crown-shape = "#ffd135" }\n`
@@ -1253,6 +1254,22 @@ const LEXICON = [
       entry.kit = { ...entry.kit, bundle: { requires: [], ...entry.kit.bundle, ...sharing } };
       return entry;
     },
+    notebook_view: () => structuredClone(notebook),
+    notebook_add: ({ entry }) => (notebook.entries.push({ ...entry, id: `nbk-${notebook.entries.length + 1}`, version: "0.1.0" }), structuredClone(notebook)),
+    notebook_set: ({ id, heading, note }) => {
+      const e = notebook.entries.find((x) => x.id === id);
+      if (heading !== null) e.heading = heading;
+      if (note !== null) e.note = note;
+      return structuredClone(notebook);
+    },
+    notebook_front: ({ title, by }) => (Object.assign(notebook, { title, by }), structuredClone(notebook)),
+    notebook_move: ({ id, up }) => {
+      const at = notebook.entries.findIndex((x) => x.id === id);
+      const to = at + (up ? -1 : 1);
+      if (notebook.entries[to] !== undefined) [notebook.entries[at], notebook.entries[to]] = [notebook.entries[to], notebook.entries[at]];
+      return structuredClone(notebook);
+    },
+    notebook_delete: ({ id }) => ((notebook.entries = notebook.entries.filter((x) => x.id !== id)), structuredClone(notebook)),
     web_view: () => ({ ...web }),
     web_start: ({ seeds, maxPages, delaySeconds }) => {
       Object.assign(web, { exists: true, running: true, seeds: [...web.seeds, ...seeds.map((s) => `https://${s}/`)], maxPages, delaySeconds });

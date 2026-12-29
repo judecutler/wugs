@@ -23,7 +23,7 @@ import { emptyState, h } from "../dom";
 import { hear, playButton } from "../hear/hear";
 import { provide } from "../palette/registry";
 import { dataGeneration, getState, selectSegment, selectText, showToast } from "../store";
-import { writeHtml, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeHtml, writeText } from "../clipboard";
 import { SHOW_PANEL, type PanelDef, type PanelView } from "./panel";
 
 /** A query another panel asked for (Frequencies), taken by the panel once it is open. */

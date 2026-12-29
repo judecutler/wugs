@@ -1,7 +1,7 @@
 // Progress: how far the documentation has come, text by text, for a grant
 // report, a deposit form or a supervisor (src-tauri/src/progress.rs). Words
 // and sums in ../progress/logic.ts. Read-only; a row opens its text.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { brownMorphemes, projectLanguage, saveDocument, consentGaps, lexiconList, errorText, projectProgress, speakerLengths, vocabularyGrowth, workLog, worldLand } from "../api";
 import { placesNote, textPlaces } from "../progress/places";
 import { corpusDescription } from "../progress/description";

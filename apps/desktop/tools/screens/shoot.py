@@ -69,6 +69,7 @@ PANELS = [
     ("assist", "Speech assist"),
     ("people", "People"),
     ("gather", "Gather from the web"),
+    ("notebook", "Notebook"),
     ("conflicts", "Conflicts"),
     ("devices", "Devices"),
     ("kits", "Kits"),
@@ -443,6 +444,37 @@ def main():
                 run.shot("state-pitch-readout", run.page.locator(".panel-timeline"))
                 run.page.locator(".panel-timeline .praat-bar button", has_text="Pitch").click()
 
+            # A table copied and a picture saved in other panels are offered, kept, and written about (roadmap 38).
+            run.front("frequencies", "Frequencies")
+            run.page.locator(".panel-frequencies button", has_text="Copy table").click()
+            run.page.wait_for_timeout(300)
+            run.front("vowels", "Vowel space")
+            if run.page.locator(".panel-vowels .vw-plot").count() == 0:
+                run.page.locator(".panel-vowels button", has_text="Plot").first.click()
+            run.page.locator(".panel-vowels .vw-plot").wait_for()
+            run.page.evaluate("window.__WUGS_PICK__ = '/tmp/figures'")
+            run.page.locator(".panel-vowels button", has_text="Save picture…").click()
+            run.page.wait_for_timeout(500)
+            run.page.evaluate("window.__WUGS_PICK__ = null")
+            run.front("notebook", "Notebook")
+            nb = run.page.locator(".panel-notebook")
+            if nb.locator(".nb-recent li").count() != 3:
+                failures.append(f"Notebook: offered {nb.locator('.nb-recent li').count()} results, not the table and the two pictures")
+            nb.locator(".nb-title").fill("What the counting text shows")
+            nb.locator(".nb-title").press("Tab")
+            nb.locator(".nb-recent li", has_text="Frequencies").locator(".nb-keep").click()
+            nb.locator(".nb-entries > li").first.wait_for()
+            nb.locator(".nb-note").first.fill("Numbers are the commonest words, as you would expect.")
+            nb.locator(".nb-recent li", has_text="Vowel space").locator(".nb-keep").click()
+            nb.locator(".nb-entries > li").nth(1).wait_for()
+            if nb.locator(".nb-note").first.input_value() != "Numbers are the commonest words, as you would expect.":
+                failures.append("Notebook: a note was lost when the next result was kept")
+            run.page.wait_for_timeout(300)
+            if nb.locator(".nb-kept img").evaluate("i => i.naturalWidth") == 0:
+                failures.append("Notebook: the kept picture does not show")
+            run.shot("state-notebook", nb)
+            page_html = run.page.evaluate("async () => (await import('/src/notebook/logic.ts')).notebookPage(await window.__TAURI_INTERNALS__.invoke('notebook_view'), 'Kanu', '2026-12-30')")
+            (run.out / "notebook-page.html").write_text(page_html, encoding="utf-8")
             # The rest of a recording made a text of its own, and put back.
             run.front("timeline", "Timeline")
             tl = run.page.locator(".panel-timeline")

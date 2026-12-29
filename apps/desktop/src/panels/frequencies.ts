@@ -4,7 +4,7 @@
 // A word list also says which words the lexicon lacks, so a dictionary can be
 // grown from the texts, most used word first.
 import { fillScopes, scopeOf } from "../metadata/scope";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, frequencies, frequencyTrends, lexiconAdd, lexiconAddWords } from "../api";
 import { fromTo, sparkPoints, steadiness, trendsLine, trendsTsv, type Trend, type Trends } from "../frequencies/trends";
 import { FREQ_KINDS, type FreqKind } from "../concordance/logic";

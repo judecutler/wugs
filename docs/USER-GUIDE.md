@@ -1518,6 +1518,22 @@ Sealing copies every recording. Other actions wait until it finishes.
 
 Archives also ask for a description of each item in their deposit forms. Click **Catalogue sheet…** beside the seal to save a spreadsheet with a row per text: its title, date, place, speakers, genre, description and keywords (from the text's **Details**, else from its recording's details in the Media panel), the language with its ISO 639-3 code and Glottocode, the linked recording and its length in seconds, its sharing level, and how many of its sentences are transcribed and translated and how many words are glossed. Any other details follow in their own columns. Fill the archive's forms from it, or import it where the archive's tool takes a spreadsheet. The message says which texts have no recording linked.
 
+## Keep results in a notebook
+
+The **Notebook** panel is where findings pile up: tables, examples and pictures from any panel, each with what you make of it. In Tongues, Scrolls and Glyphs, press **Ctrl+K** and choose **Show Notebook**.
+
+1. In any panel, press **Copy table**, **Copy as examples** or **Save picture…**, as you would for a paper.
+2. In the Notebook, what you last copied or saved is listed under **Copied or saved just now**. Press **Keep**.
+3. Give it a heading and write what you see in it.
+
+**Write a note** adds text on its own. The arrows move an entry, and **×** takes it out (with an **Undo**).
+
+Each result is kept exactly as it was, with the date, the version of wugs and what the panel said it had counted. If your texts change later, the kept table does not: press Copy table again to keep a new one beside it.
+
+**Save as a page…** writes the notebook as one HTML file that opens in any browser, prints, and can go on a web site as it is. **Copy as Markdown** is for a blog or a README; it names the pictures but cannot hold them. The page quotes your texts, so check what the speakers agreed to before you share it.
+
+The list of what you copied is forgotten when you close wugs, and is only offered to the project it came from. What you keep syncs with your own devices and people you have paired as members, never to guests (the notebook's title and the name under it are project settings, which guests do see). One entry holds up to 600 KB.
+
 ## Search the project
 
 Type in the **Search** panel. Choose **All**, **Texts**, or **Lexicon** to narrow the results. Results are grouped by text. Click a result, or select it and press **Enter**, to jump to that segment.

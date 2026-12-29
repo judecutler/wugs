@@ -4,7 +4,7 @@
 // language each feature also takes the project's answer and a note, so the
 // list is a questionnaire to fill in; the answers copy out as CLDF values.
 // Rules in ../typology/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { errorText, exportTypology, glottologFind, projectLanguage, setTypologyAnswer, typologyAlike, typologyAnswers, typologyMap, typologyProfile } from "../api";
 import { localDay } from "../dates";

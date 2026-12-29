@@ -4,7 +4,7 @@
 // project's word, and the whole table copied as an EDICTOR/LingPy file.
 // Nothing is written to the project; loaded lists last until the project
 // changes. Rules in ../compare/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { cognates, compareRead, conceptLists, setCognates, conceptListView, errorText, projectLanguage, saveDocument, type ListSummary } from "../api";
 import { layout, ldndMatrix, midpointRoot, neighbourJoining, newick, phylip, treeLine, type Lect, type Matrix } from "../compare/tree";

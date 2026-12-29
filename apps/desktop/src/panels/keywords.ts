@@ -5,7 +5,7 @@
 // opens the Concordance on that word in the text.
 import { fillScopes, scopeOf } from "../metadata/scope";
 import { whereWords } from "../metadata/logic";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, keywords, textsAlike } from "../api";
 import { alikeLine, alikeTsv, barShare, nearest, SHORT, type Alike } from "../keywords/alike";
 import { emptyState, h } from "../dom";
