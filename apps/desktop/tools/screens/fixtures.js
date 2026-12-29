@@ -73,6 +73,24 @@
     ],
   };
 
+  // The counting text as an ELAN file brings one: words that divide a sentence,
+  // their glosses, and a free translation, none with times of its own.
+  const elanText = () => {
+    const top = tiers[0];
+    const elan = [
+      { id: "el-words", name: "words", kind: "symbolic-subdivision", role: null, language: null, parent: top.id },
+      { id: "el-gloss", name: "gloss", kind: "symbolic-association", role: null, language: null, parent: "el-words" },
+      { id: "el-free", name: "free translation", kind: "symbolic-association", role: "translation", language: "en", parent: top.id },
+    ];
+    const under = (id, tier, parent, content) => ({ id, tier, startMs: null, endMs: null, content, pos: id, parent, machine: null });
+    const more = utterances.flatMap((x, i) => {
+      const w = x.content.split(" ").filter((c) => c !== "");
+      return [...w.flatMap((c, k) => [under(`${x.id}-w${k}`, "el-words", x.id, c), under(`${x.id}-g${k}`, "el-gloss", `${x.id}-w${k}`, ["one", "two", "three", "four"][k % 4])]), ...(i === 1 || w.length === 0 ? [] : [under(`${x.id}-f`, "el-free", x.id, `Sentence ${i + 1}, said slowly.`)])];
+    });
+    if (window.__WUGS_UNDER__) more.push(under("new-under", "el-free", window.__WUGS_UNDER__.segmentId, window.__WUGS_UNDER__.content));
+    return { ...countingText, tiers: [top, ...elan], segments: [...utterances, ...more] };
+  };
+
   const otherText = (t) => {
     const segments = Array.from({ length: t.segments }, (_, i) =>
       seg(`${t.id}-s${i}`, "tier-utt", 1000 + i * 2400, 3000 + i * 2400 - ((i * 337 + (i % 4) * 280) % 900), ["mopa tela wiripa", "kanu sele", "ŋai toɾu tela", "wiripa ni-kani"][i % 4], `c${i}`),
@@ -1220,7 +1238,7 @@ const LEXICON = [
               { item: "liwa", count: 1, texts: 1, lexicon: "none", dp: 0.93 },
             ],
         }),
-    get_text: ({ textId }) => (textId === "t-count" ? countingText : otherText(texts.find((t) => t.id === textId) ?? texts[1])),
+    get_text: ({ textId }) => (textId === "t-count" ? (window.__WUGS_ELAN__ ? elanText() : countingText) : otherText(texts.find((t) => t.id === textId) ?? texts[1])),
     conflict_count: () => conflicts.length,
     list_sources: () => SOURCES,
     source_set_detail: ({ source, key, value }) => {
@@ -1346,6 +1364,7 @@ const LEXICON = [
       return { text: null, lines: [`${asked.take} new texts, 9000 sentences. Each keeps where it came from in its details.`] };
     },
     corpus_stop: () => null,
+    add_translation: (args) => ((window.__WUGS_UNDER__ = args), "new-under"),
     export_tables: ({ folder }) => ({ path: `${folder}/wugs-data-2026-12-30`, texts: 3, sentences: 21, words: 65, morphs: 58, senses: 9, restrictedLeftOut: 1 }),
     wikipedia_import: ({ wiki, titles, random }) => {
       window.__WUGS_WIKI__ = { wiki, titles, random };

@@ -190,6 +190,10 @@ Click the ruler or the waveform to move the playhead there. While the timeline h
 
 ### Rename a track and say what language it is in
 
+Some tracks have no times of their own, as in ELAN: a free translation belongs to its sentence, and the words of a sentence divide it. Their annotations stand under what they belong to and move with it, so there are no edges to drag. Double-click one to change its text. Where a sentence has no translation yet, double-click the empty space under it to write one. Auto-segment, **Next gap**, **Shift times…** and Enter while playing then work on the track the sentences are on.
+
+When the tracks do not all fit, scroll them with the wheel over their names, with **Alt** and the wheel over the tracks, or with the scrollbar at the right. The waveform stays in view.
+
 Double-click a track's name at the left of the timeline (or use **Rename a track or set its language** in **Find an action**). A row opens with the track's name and the language its text is in. Write the language as a code such as `en`, `es` or `tpi` (BCP 47), or as a Glottocode. Exports use it to label the track's text: a TEI file's `xml:lang`, CoNLL-U's `# text_en` lines, the parallel corpus's file names and CLDF's translation language. A track's name is also the speaker's name in CHAT and speech dataset exports. Press **Save** or Enter; leave the language empty to clear it. The language also travels to and from ELAN with the track. **spoken by** names who speaks on the track, from the People panel; the speech dataset then lists each speaker's sex (from their details) for speech toolkits, and a CHAT export names the speaker in `@Participants` and gives their age, sex and education in `@ID`.
 
 ### Lock, hide, and mute tracks

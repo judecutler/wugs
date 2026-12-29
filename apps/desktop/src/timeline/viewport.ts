@@ -66,6 +66,17 @@ export const stripStartMs = (bucket: number, index: number): number => index * s
 
 export const stripKey = (bucket: number, index: number, channel: number): string => `${bucket}:${index}:${channel}`;
 
+/** How far the tracks can scroll when they do not all fit: the lanes and the
+ * "Add track" row under them, against the room they have. */
+export const maxLaneScroll = (lanes: number, laneH: number, extra: number, room: number): number => Math.max(0, lanes * laneH + extra - Math.max(0, room));
+
+/** The scroll that brings lane `i` whole into view, as little as possible. */
+export function laneInView(i: number, laneH: number, scroll: number, room: number): number {
+  const top = i * laneH;
+  if (top < scroll) return top;
+  return top + laneH > scroll + room ? top + laneH - room : scroll;
+}
+
 /** Strips needed to draw `v` plus one strip of lookahead each side. */
 export function stripRange(v: Viewport): { bucket: number; first: number; last: number } {
   const bucket = zoomBucket(v.pxPerSec);

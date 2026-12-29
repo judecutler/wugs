@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  laneInView,
+  maxLaneScroll,
   bucketPxPerSec,
   clamp,
   fitPxPerSec,
@@ -118,4 +120,11 @@ test("a failed strip is not requested again until the backoff has passed", () =>
   assert.equal(mayRetryStrip(5_000, 5_016), false);
   assert.equal(mayRetryStrip(5_000, 5_000 + STRIP_RETRY_MS - 1), false);
   assert.equal(mayRetryStrip(5_000, 5_000 + STRIP_RETRY_MS), true);
+});
+
+test("tracks scroll only when they do not fit, and only as far as needed", () => {
+  assert.equal(maxLaneScroll(4, 48, 44, 300), 0);
+  assert.equal(maxLaneScroll(10, 48, 44, 300), 224);
+  assert.equal(maxLaneScroll(2, 48, 44, -20), 140, "a panel too short for any track");
+  assert.deepEqual([laneInView(0, 48, 100, 150), laneInView(3, 48, 0, 150), laneInView(2, 48, 0, 150)], [0, 42, 0]);
 });
