@@ -4,6 +4,8 @@
 //! exec, prepare/bind/step/column.
 
 use libsqlite3_sys as _;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::ptr;
@@ -50,8 +52,15 @@ const SQLITE_DONE: c_int = 101;
 const SQLITE_NULL: c_int = 5;
 const SQLITE_TRANSIENT: isize = -1;
 
+/// Statements kept ready per connection. The projector runs a few dozen
+/// statements millions of times, and parsing one costs more than running it.
+const KEPT: usize = 200;
+
 pub struct Db {
     h: *mut sqlite3,
+    /// Statements not in use, reset and without bindings, by their SQL. One
+    /// that is in use is not here, so a nested use of the same SQL gets its own.
+    ready: RefCell<HashMap<String, Vec<*mut sqlite3_stmt>>>,
 }
 
 // SQLite in serialized/default mode is safe to move between threads.
@@ -72,7 +81,7 @@ impl Db {
             };
             return Err(msg);
         }
-        Ok(Db { h })
+        Ok(Db { h, ready: RefCell::default() })
     }
 
     pub fn open_memory() -> Result<Db, String> {
@@ -81,6 +90,27 @@ impl Db {
 
     fn err(&self) -> String {
         errmsg(self.h)
+    }
+
+    fn forget_statements(&self) {
+        for h in self.ready.borrow_mut().drain().flat_map(|(_, v)| v) {
+            unsafe { sqlite3_finalize(h) };
+        }
+    }
+
+    /// Take a used statement back, or let it go when plenty are kept.
+    fn keep(&self, sql: String, h: *mut sqlite3_stmt) {
+        unsafe {
+            // Ends its read, so a kept statement never holds a lock.
+            sqlite3_reset(h);
+            sqlite3_clear_bindings(h);
+        }
+        // SQL built with a list in it differs each time and would crowd out
+        // the statements that repeat: when full, start over.
+        if self.ready.borrow().len() >= KEPT && !self.ready.borrow().contains_key(&sql) {
+            self.forget_statements();
+        }
+        self.ready.borrow_mut().entry(sql).or_default().push(h);
     }
 
     /// Execute one or more ';'-separated statements that return no rows.
@@ -123,7 +153,13 @@ impl Db {
         Ok(())
     }
 
+    /// A statement ready to bind: one kept from an earlier use of the same
+    /// SQL, else a new one. SQLite itself prepares a kept one again when the
+    /// schema changed.
     pub fn prepare(&self, sql: &str) -> Result<Stmt<'_>, String> {
+        if let Some((key, h)) = self.ready.borrow_mut().get_mut(sql).and_then(Vec::pop).map(|h| (sql.to_string(), h)) {
+            return Ok(Stmt { h, sql: key, db: self });
+        }
         let c = CString::new(sql).map_err(|_| "sql contains NUL".to_string())?;
         let mut stmt: *mut sqlite3_stmt = ptr::null_mut();
         let rc =
@@ -131,12 +167,13 @@ impl Db {
         if rc != SQLITE_OK || stmt.is_null() {
             return Err(format!("prepare failed: {} (sql: {sql})", self.err()));
         }
-        Ok(Stmt { h: stmt, db: self })
+        Ok(Stmt { h: stmt, sql: sql.to_string(), db: self })
     }
 }
 
 impl Drop for Db {
     fn drop(&mut self) {
+        self.forget_statements();
         unsafe { sqlite3_close(self.h) };
     }
 }
@@ -160,6 +197,7 @@ fn checked_text_len(len: usize) -> Result<c_int, String> {
 
 pub struct Stmt<'a> {
     h: *mut sqlite3_stmt,
+    sql: String,
     db: &'a Db,
 }
 
@@ -248,7 +286,7 @@ impl<'a> Stmt<'a> {
 
 impl<'a> Drop for Stmt<'a> {
     fn drop(&mut self) {
-        unsafe { sqlite3_finalize(self.h) };
+        self.db.keep(std::mem::take(&mut self.sql), self.h);
     }
 }
 
@@ -331,6 +369,42 @@ mod tests {
         assert_eq!(q.col_text(0), "köpek-ler ✓");
         assert!(q.col_is_null(1));
         assert_eq!(q.col_opt_text(1), None);
+    }
+
+    #[test]
+    fn a_kept_statement_starts_clean_and_nested_uses_do_not_share_one() {
+        let db = Db::open_memory().unwrap();
+        db.exec("CREATE TABLE t(a TEXT, b TEXT); INSERT INTO t VALUES('x','1'),('y','2')").unwrap();
+        let sql = "SELECT a FROM t WHERE ?1 IS NULL OR b=?1 ORDER BY a";
+        {
+            let mut one = db.prepare(sql).unwrap();
+            one.bind_text(1, "2").unwrap();
+            assert!(one.step().unwrap());
+            // The same SQL while the first is still reading.
+            let mut two = db.prepare(sql).unwrap();
+            assert!(two.step().unwrap());
+            assert_eq!((one.col_text(0).as_str(), two.col_text(0).as_str()), ("y", "x"));
+        }
+        // No binding and no half-read rows are left from before.
+        let mut again = db.prepare(sql).unwrap();
+        assert!(again.step().unwrap());
+        assert_eq!(again.col_text(0), "x");
+        drop(again);
+        // A statement dropped half read holds nothing open, and the schema may change under kept ones.
+        db.exec("BEGIN; ALTER TABLE t ADD COLUMN c TEXT; DROP TABLE t; CREATE TABLE t(a TEXT, b TEXT); COMMIT").unwrap();
+        assert!(!db.prepare(sql).unwrap().step().unwrap());
+        // A statement that failed works the next time.
+        db.exec("CREATE TABLE u(a TEXT PRIMARY KEY)").unwrap();
+        for (v, ok) in [("p", true), ("p", false), ("q", true)] {
+            let mut s = db.prepare("INSERT INTO u VALUES(?1)").unwrap();
+            s.bind_text(1, v).unwrap();
+            assert_eq!(s.step().is_ok(), ok, "{v}");
+        }
+        // More statements than are kept.
+        for i in 0..KEPT * 2 + 5 {
+            assert!(db.prepare(&format!("SELECT {i}")).unwrap().step().unwrap());
+        }
+        assert!(db.ready.borrow().len() <= KEPT);
     }
 
     #[test]
