@@ -1839,7 +1839,7 @@ export class TimelineView {
     const stack = this.history();
     void this.track((async () => {
       try {
-        const result = await editSegmentContent({ textId: text.id, segmentId: seg.id, content: value });
+        const result = await editSegmentContent({ textId: text.id, segmentId: seg.id, content: value, base: was });
         // Each way writes only over the text the other way left: typed
         // over since (Transcribe, another device), the step is refused.
         let shown = result.content;

@@ -19,11 +19,21 @@ pub enum FrameError {
     Io(io::Error),
 }
 
+/// How a device that was marked lost meets the refusal: the far side ends
+/// the handshake, and which of these arrives first is chance.
+fn turned_away(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(e.kind(), BrokenPipe | ConnectionReset | ConnectionAborted | UnexpectedEof) || e.to_string().contains("HandshakeFailure")
+}
+
 impl fmt::Display for FrameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             FrameError::Closed => write!(f, "peer closed the connection"),
             FrameError::Protocol(m) => write!(f, "protocol error: {m}"),
+            FrameError::Io(e) if turned_away(e) => {
+                write!(f, "the other device closed the connection. If it happens again, look in Devices there: this device may be marked lost ({e})")
+            }
             FrameError::Io(e) => write!(f, "i/o error: {e}"),
         }
     }

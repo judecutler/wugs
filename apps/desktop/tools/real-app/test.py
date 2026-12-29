@@ -17,7 +17,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from drive import DESKTOP, App
+from drive import DESKTOP, WINDOWS, App
 
 STEPS = []
 
@@ -233,6 +233,76 @@ def every_panel_opens_in_every_kit(app, files):
     check(not blank, f"nothing in {blank}")
     check(not broken, broken)
     check(seen == set(ids), f"never shown: {sorted(set(ids) - seen)}")
+
+
+@step
+def two_devices_pair_work_apart_and_agree(app, files):
+    if WINDOWS:
+        return  # Both copies would share the one user's folders there.
+    eaf = DESKTOP.parents[1] / "crates" / "wugs-elan" / "tests" / "fixtures" / "sample.eaf"
+    app.run("await store.enterProject(await api.createProject({ path: args[0], researcher: 'prs_Ana' })); const r = await api.importFile({ path: args[1] }); await store.refreshAll(); await store.selectText(r.text);", str(files / "field"), str(eaf))
+    apart = files / "second-computer"
+    apart.mkdir()
+    desk = App(apart, app.shots, second=True)
+    try:
+        # The code and the port as the Devices panel shows them.
+        digits, port = app.run("const d = await show('devices'); await press(d, 'Show pairing code'); const c = await until(() => d.querySelector('.pair-code'), 'the code'); return [c.textContent.replace(' ', ''), d.innerText.match(/port (\\d+)/)[1]];")
+        joined = desk.run("const j = await api.pairJoin({ path: args[0], researcher: 'prs_Ben', addr: '127.0.0.1:' + args[1], code: args[2], label: 'Desk' }); await store.enterProject(j.project); return j.standing;", str(files / "desk"), port, digits)
+        check(joined == "member", joined)
+        port = app.run("const d = await show('devices'); await press(d, 'Make this device reachable'); await until(() => /Reachable for sync on port/.test(d.innerText), 'the port'); return d.innerText.match(/sync on port (\\d+)/)[1];")
+        sync = "const d = await show('devices'); type(await until(() => d.querySelector('form.inline input'), 'the address'), '127.0.0.1:' + args[0]); window.__toasts = []; const n = 0; await press(d, 'Sync now'); await until(() => window.__toasts.slice(n).find((t) => /Synced with|sync/i.test(t)), 'the report'); await until(() => { const b = [...document.querySelectorAll('.panel-devices button')].find((x) => x.textContent === 'Sync now'); return b && !b.disabled; }, 'the end of the sync'); return window.__toasts.slice(n);"
+        report = desk.run(sync, port)
+        check(any("Synced with" in t for t in report), report)
+        first = "const T = store.getState().texts[0]; if (store.getState().text?.id !== T.id) await store.selectText(T.id); const g = (x) => x.content.startsWith('köpekler'); const s = store.getState().text.segments.find(g); const at = { textId: T.id, segmentId: s.id };"
+        same = "return JSON.stringify((await api.getText({ textId: store.getState().texts[0].id })).segments.map((s) => [s.id, s.content, s.startMs, s.endMs]));"
+        check(desk.run(first + same) == app.run(first + same), "the text did not arrive whole")
+
+        # Apart: both add to one sentence, and each glosses its first word another way.
+        gloss = first + "let v = await api.glossGet(at); if (v.words.length === 0) { await api.glossTokenize({ ...at, forms: ['köpekler', 'geldi'] }); v = await api.glossGet(at); } return v.words[0].id;"
+        token = app.run(gloss)
+        desk.run(sync, port)
+        write = first + "await api.glossApply({ ...at, tokenId: args[0], morphs: [{ surface: 'köpekler', type: 'root', gloss: args[1] }] }); const now = store.getState().text.segments.find((x) => x.id === s.id).content; await api.editSegmentContent({ ...at, content: args[2] === 'end' ? now + ' burada' : 'işte ' + now, base: now });"
+        app.run(write.replace("g = (x) => x.content.startsWith('köpekler')", "g = (x) => x.content.includes('köpekler')"), token, "dogs", "end")
+        desk.run(write.replace("g = (x) => x.content.startsWith('köpekler')", "g = (x) => x.content.includes('köpekler')"), token, "hounds", "start")
+        for _ in range(2):
+            desk.run(sync, port)
+        both = [x.run(same) for x in (app, desk)]
+        check(both[0] == both[1], both)
+        check("işte köpekler geldi burada" in both[0], f"both people's words stay in the sentence: {both[0][:300]}")
+
+        # A sync that lands while Ben is typing in Transcribe: he saves what he typed, and Ana's words stay.
+        for x in (app, desk):
+            x.run("await store.refreshAll();")
+        desk.run(first.replace("startsWith('köpekler')", "includes('köpekler')") + "store.selectSegment({ textId: T.id, segmentId: s.id }); const p = await show('transcribe'); const f = await until(() => p.querySelector('.tx-field'), 'the field'); await until(() => f.value === s.content, 'its text'); f.focus(); type(f, 'evet ' + f.value);")
+        app.run(first.replace("startsWith('köpekler')", "includes('köpekler')") + "await api.editSegmentContent({ ...at, content: s.content + ' hemen', base: s.content });")
+        desk.run("await api.syncNow({ addr: '127.0.0.1:' + args[0] }); await store.refreshAll(); const f = document.querySelector('.panel-transcribe .tx-field'); if (!f.value.startsWith('evet')) throw new Error('the draft went: ' + f.value); f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait(500);", port)
+        desk.run(sync, port)
+        both = [x.run(same) for x in (app, desk)]
+        check(both[0] == both[1] and "evet işte köpekler geldi burada hemen" in both[0], both)
+
+        counts = [x.run("return await api.conflictCount();") for x in (app, desk)]
+        check(counts[0] == counts[1] and counts[0] > 0, f"the two glosses are a question for people: {counts}")
+
+        # One of them settles it in the Conflicts panel, and the other sees it settled.
+        app.run("await store.refreshAll(); const c = await show('conflicts'); for (let i = 0; i < 10 && (await api.conflictCount()) > 0; i++) { await press(c, 'Keep this'); await wait(400); }")
+        desk.run(sync, port)
+        counts = [x.run("return await api.conflictCount();") for x in (app, desk)]
+        check(counts == [0, 0], counts)
+
+        # A lost device is turned away.
+        app.run("const d = await show('devices'); await press(d, 'Mark lost…'); await press(d, 'Mark lost'); await until(() => [...d.querySelectorAll('.badge')].some((b) => b.textContent === 'lost'), 'the mark');")
+        app.run(first + "await api.setTextMetadata({ textId: T.id, key: 'place', value: 'Ankara' });")
+        try:
+            report = desk.run(sync, port)
+        except RuntimeError as e:
+            report = [str(e)]
+        # The toast of the last good sync may still have been on screen.
+        check("Synced with" not in report[-1] and "closed the connection" in report[-1], report)
+        check("Ankara" not in desk.run("return JSON.stringify(await api.textMetadata({ textId: store.getState().texts[0].id }));"), "a lost device still received work")
+        errors = desk.said()[1]
+        check(not errors, errors)
+    finally:
+        desk.close()
 
 
 def main():

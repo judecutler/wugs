@@ -149,7 +149,8 @@ export const addSegment = (args: {
 export const addTranslation = (args: { textId: string; tierId: string | null; segmentId: string; content: string }) => invoke<string>("add_translation", args);
 
 /** With `expect` (a timeline undo or redo), refused when it no longer holds: the segment was edited since. */
-export const editSegmentContent = (args: { textId: string; segmentId: string; content: string; expect?: SegmentCheck[] }) =>
+/** `base`: what the field said when the person began typing; an edit that arrived meanwhile is kept beside theirs. */
+export const editSegmentContent = (args: { textId: string; segmentId: string; content: string; base?: string; expect?: SegmentCheck[] }) =>
   invoke<EditResult>("edit_segment_content", args);
 
 /** Writes only the edges given. Resolves with the commit's findings (warnings; never a block). `expect` as for editSegmentContent. */
@@ -281,7 +282,7 @@ export const topicsOverview = () => invoke<import("./topics/logic").Topics>("top
 export const fileUnderTopic = (lines: { textId: string; segmentId: string }[], name: string) => invoke<{ filed: number; already: number }>("file_under_topic", { lines, name });
 export const renameTopic = (from: string, to: string) => invoke<import("./topics/logic").Topics>("rename_topic", { from, to });
 export const glossAddNote = (args: SegmentArgs & { body: string }) => invoke<GlossEdit>("gloss_add_note", args);
-export const glossSetNote = (args: SegmentArgs & { noteId: string; body: string }) => invoke<GlossEdit>("gloss_set_note", args);
+export const glossSetNote = (args: SegmentArgs & { noteId: string; body: string; base?: string }) => invoke<GlossEdit>("gloss_set_note", args);
 export const glossPickSense = (args: SegmentArgs & { morphId: string; senseId: string; gloss: string }) => invoke<GlossEdit>("gloss_pick_sense", args);
 export const glossAddLexeme = (args: SegmentArgs & { morphId: string; lemma: string; gloss: string }) => invoke<GlossEdit>("gloss_add_lexeme", args);
 /** Put a hidden word or morph back into its parent's list. */
@@ -554,7 +555,7 @@ export type LexemeField = "lemma" | "citation" | "pos-of-speech" | "notes" | "et
 export const lexiconList = (args: { query: string }) => invoke<EntryRow[]>("lexicon_list", args);
 export const lexiconEntry = (args: { id: string }) => invoke<EntryView>("lexicon_entry", args);
 export const lexiconAdd = (args: { lemma: string; gloss: string }) => invoke<EntryEdit>("lexicon_add", args);
-export const lexiconSetField = (args: { id: string; field: LexemeField; value: string }) => invoke<EntryEdit>("lexicon_set_field", args);
+export const lexiconSetField = (args: { id: string; field: LexemeField; value: string; base?: string }) => invoke<EntryEdit>("lexicon_set_field", args);
 export const lexiconSetHomograph = (args: { id: string; number: number | null }) => invoke<EntryEdit>("lexicon_set_homograph", args);
 export const lexiconNumberHomographs = (args: { id: string }) => invoke<EntryEdit>("lexicon_number_homographs", args);
 export const lexiconDelete = (args: { id: string }) => invoke<EntryEdit>("lexicon_delete", args);
@@ -562,7 +563,7 @@ export const lexiconMerge = (args: { keep: string; other: string }) => invoke<En
 export const lexiconAddSense = (args: { id: string; gloss: string }) => invoke<EntryEdit>("lexicon_add_sense", args);
 export const lexiconSetSenseGloss = (args: { senseId: string; gloss: string; lang: string | null }) =>
   invoke<EntryEdit>("lexicon_set_sense_gloss", args);
-export const lexiconSetSenseText = (args: { senseId: string; field: "definition" | "usage" | "notes"; text: string }) =>
+export const lexiconSetSenseText = (args: { senseId: string; field: "definition" | "usage" | "notes"; text: string; base?: string }) =>
   invoke<EntryEdit>("lexicon_set_sense_text", args);
 // Facsimiles (src-tauri/src/facsimile.rs): a text's page images and where each segment stands on them.
 export const facsimileView = (args: { text: string }) => invoke<import("./facsimile/logic").FacsimileView>("facsimile_view", args);
@@ -587,7 +588,7 @@ export const lexiconAddExample = (args: { senseId: string; sentence: string; tra
 export const lexiconExampleFrom = (args: { senseId: string; segmentId: string }) => invoke<EntryEdit>("lexicon_example_from", args);
 export const lexiconExampleGaps = () => invoke<{ without: number; fillable: number }>("lexicon_example_gaps");
 export const lexiconExamplesFromTexts = () => invoke<number>("lexicon_examples_from_texts");
-export const lexiconSetExample = (args: { exampleId: string; field: "sentence" | "translation"; text: string }) => invoke<EntryEdit>("lexicon_set_example", args);
+export const lexiconSetExample = (args: { exampleId: string; field: "sentence" | "translation"; text: string; base?: string }) => invoke<EntryEdit>("lexicon_set_example", args);
 export const lexiconDeleteExample = (args: { exampleId: string }) => invoke<EntryEdit>("lexicon_delete_example", args);
 export const lexiconDeleteSense = (args: { senseId: string }) => invoke<EntryEdit>("lexicon_delete_sense", args);
 export const lexiconAssignDomain = (args: { senseId: string; domainId: string }) => invoke<EntryEdit>("lexicon_assign_domain", args);

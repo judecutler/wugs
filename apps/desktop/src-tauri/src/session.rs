@@ -757,6 +757,15 @@ pub fn edit_segment_content(
     })
 }
 
+/// What to save when someone typed over `base` in a field another edit may
+/// have changed meanwhile (a sync arriving under their hands): both changes.
+/// With no `base`, what they typed.
+pub fn merge_typed(session: &mut Session, target: &str, field: &str, base: Option<&str>, typed: String) -> Result<String, String> {
+    let Some(base) = base else { return Ok(typed) };
+    let now = project(session)?.proj.field_str(target, field)?.unwrap_or_default();
+    wugs_text::merge_typed(base, &typed, &now)
+}
+
 pub fn conflict_count(session: &mut Session) -> Result<i64, String> {
     project(session)?.proj.open_conflict_count()
 }

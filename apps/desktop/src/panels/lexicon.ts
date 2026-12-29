@@ -313,6 +313,7 @@ export const lexiconPanel: PanelDef = {
       const key = active instanceof HTMLElement && el.contains(active) ? active.dataset.key : undefined;
       const field = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? active : null;
       const draft = field !== null && field.dataset.saved !== undefined && field.value !== field.dataset.saved ? field.value : null;
+      const draftBase = field?.dataset.base;
       const sel = field === null ? null : [field.selectionStart, field.selectionEnd] as const;
       drawing = true;
       try {
@@ -325,7 +326,10 @@ export const lexiconPanel: PanelDef = {
       if (again === null) return;
       again.focus();
       if (again instanceof HTMLInputElement || again instanceof HTMLTextAreaElement) {
-        if (draft !== null) again.value = draft;
+        if (draft !== null) {
+          again.value = draft;
+          if (draftBase !== undefined) again.dataset.base = draftBase;
+        }
         if (sel !== null && sel[0] !== null && sel[1] !== null) again.setSelectionRange(sel[0], sel[1]);
       }
     }
@@ -339,17 +343,20 @@ export const lexiconPanel: PanelDef = {
     // ------------------------------------------------------------------ editing cells
 
     /** A one-line field that saves on Enter or when it loses focus, if changed. Escape restores. */
-    function cell(key: string, value: string, label: string, save: (v: string) => Promise<void>, opts: { placeholder?: string; size?: number } = {}) {
+    function cell(key: string, value: string, label: string, save: (v: string, base: string) => Promise<void>, opts: { placeholder?: string; size?: number } = {}) {
       const input = h("input", { value, placeholder: opts.placeholder ?? "", ariaLabel: label });
       // Headwords and other forms are typed in the language: they take its shortcuts.
       if (/^(lemma|cit|allo|prn|prn-new|exs):/u.test(key)) typeWithShortcuts(input);
       input.dataset.key = key;
       input.dataset.saved = value;
+      // What it said when typing began; a redraw keeps it with the draft.
+      input.dataset.base = value;
       if (opts.size !== undefined) input.size = opts.size;
       const commit = () => {
         if (drawing || input.value === input.dataset.saved) return;
-        input.dataset.saved = input.value;
-        void save(input.value);
+        const base = input.dataset.base ?? "";
+        input.dataset.saved = input.dataset.base = input.value;
+        void save(input.value, base);
       };
       input.onkeydown = (ev) => {
         if (ev.isComposing) return;
@@ -366,14 +373,16 @@ export const lexiconPanel: PanelDef = {
     }
 
     /** A multi-line field (definition, usage, notes): saves when it loses focus, or on Ctrl/⌘+Enter. */
-    function area(key: string, value: string, label: string, save: (v: string) => Promise<void>) {
+    function area(key: string, value: string, label: string, save: (v: string, base: string) => Promise<void>) {
       const ta = h("textarea", { value, placeholder: label, ariaLabel: label, rows: 2 });
       ta.dataset.key = key;
       ta.dataset.saved = value;
+      ta.dataset.base = value;
       const commit = () => {
         if (drawing || ta.value === ta.dataset.saved) return;
-        ta.dataset.saved = ta.value;
-        void save(ta.value);
+        const base = ta.dataset.base ?? "";
+        ta.dataset.saved = ta.dataset.base = ta.value;
+        void save(ta.value, base);
       };
       ta.onkeydown = (ev) => {
         if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
@@ -639,8 +648,8 @@ export const lexiconPanel: PanelDef = {
         row("Related", relationsBlock(e)),
         row("Homograph", homograph),
         row("Borrowed from", cell(`bw:${e.id}`, e.borrowedFrom, "The language this word was borrowed from, if it is a loanword", setField("borrowed-from"), { placeholder: "Spanish, Arabic… (empty for a native word)" })),
-        row("Etymology", area(`et:${e.id}`, e.etymology, "Where the word comes from: a proto-form, the source word of a loan, cognates", (v) => run(() => lexiconSetField({ id: e.id, field: "etymology", value: v })))),
-        row("Notes", area(`notes:${e.id}`, e.notes, "Notes on this entry: doubts, what to ask", (v) => run(() => lexiconSetField({ id: e.id, field: "notes", value: v })))),
+        row("Etymology", area(`et:${e.id}`, e.etymology, "Where the word comes from: a proto-form, the source word of a loan, cognates", (v, base) => run(() => lexiconSetField({ id: e.id, field: "etymology", value: v, base })))),
+        row("Notes", area(`notes:${e.id}`, e.notes, "Notes on this entry: doubts, what to ask", (v, base) => run(() => lexiconSetField({ id: e.id, field: "notes", value: v, base })))),
         note === null
           ? null
           : h(
@@ -1113,9 +1122,9 @@ export const lexiconPanel: PanelDef = {
         glossRow,
         second,
         others.length === 0 ? null : h("p", { className: "note", textContent: others.map(([t, g]) => `${t}: ${g}`).join(" · ") }),
-        h("div", { className: "lx-def" }, area(`def:${s.id}`, s.definition, "Definition", (v) => run(() => lexiconSetSenseText({ senseId: s.id, field: "definition", text: v })))),
-        h("div", { className: "lx-def" }, area(`use:${s.id}`, s.usage, "Usage note", (v) => run(() => lexiconSetSenseText({ senseId: s.id, field: "usage", text: v })))),
-        h("div", { className: "lx-def" }, area(`nsen:${s.id}`, s.notes, "Notes on this meaning", (v) => run(() => lexiconSetSenseText({ senseId: s.id, field: "notes", text: v })))),
+        h("div", { className: "lx-def" }, area(`def:${s.id}`, s.definition, "Definition", (v, base) => run(() => lexiconSetSenseText({ senseId: s.id, field: "definition", text: v, base })))),
+        h("div", { className: "lx-def" }, area(`use:${s.id}`, s.usage, "Usage note", (v, base) => run(() => lexiconSetSenseText({ senseId: s.id, field: "usage", text: v, base })))),
+        h("div", { className: "lx-def" }, area(`nsen:${s.id}`, s.notes, "Notes on this meaning", (v, base) => run(() => lexiconSetSenseText({ senseId: s.id, field: "notes", text: v, base })))),
         examplesBlock(s),
         pictureBlock(s),
         h(
@@ -1159,8 +1168,8 @@ export const lexiconPanel: PanelDef = {
           h(
             "div",
             { className: "lx-ex-body" },
-            cell(`exs:${x.id}`, x.sentence, `Example ${i + 1}`, (v) => run(() => lexiconSetExample({ exampleId: x.id, field: "sentence", text: v })), { placeholder: "Example sentence" }),
-            cell(`ext:${x.id}`, x.translation, `Translation of example ${i + 1}`, (v) => run(() => lexiconSetExample({ exampleId: x.id, field: "translation", text: v })), { placeholder: "Translation" }),
+            cell(`exs:${x.id}`, x.sentence, `Example ${i + 1}`, (v, base) => run(() => lexiconSetExample({ exampleId: x.id, field: "sentence", text: v, base })), { placeholder: "Example sentence" }),
+            cell(`ext:${x.id}`, x.translation, `Translation of example ${i + 1}`, (v, base) => run(() => lexiconSetExample({ exampleId: x.id, field: "translation", text: v, base })), { placeholder: "Translation" }),
             from === null && x.reference === ""
               ? null
               : h(

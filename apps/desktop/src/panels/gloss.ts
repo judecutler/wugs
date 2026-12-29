@@ -73,6 +73,12 @@ export const glossPanel: PanelDef = {
     let queue: Promise<unknown> = Promise.resolve();
     /** Typed but not yet saved, by cell id. Survives a redraw. */
     const drafts = new Map<string, string>();
+    /** What a cell said when its draft was begun: a redraw may show newer text under it. */
+    const bases = new Map<string, string>();
+    const begin = (cell: string, stored: string, value: string): void => {
+      if (!drafts.has(cell)) bases.set(cell, stored);
+      drafts.set(cell, value);
+    };
     // Sentences like this one: a box kept across redraws, filled when its answer comes.
     let likeOpen = readStored(LIKE_KEY) !== "off";
     let likeFor = "";
@@ -714,9 +720,10 @@ export const glossPanel: PanelDef = {
           const draft = drafts.get(cell);
           if (draft === undefined || draft === stored) return;
           drafts.delete(cell);
+          const base = bases.get(cell) ?? stored;
           const job =
             line.segment !== null
-              ? editSegmentContent({ textId: detail.id, segmentId: line.segment.id, content: draft }).then((r) => {
+              ? editSegmentContent({ textId: detail.id, segmentId: line.segment.id, content: draft, base }).then((r) => {
                   if (r.findings.length > 0) showToast({ tone: "warn", lines: r.findings });
                 })
               : draft.trim() === ""
@@ -729,7 +736,7 @@ export const glossPanel: PanelDef = {
             showToast({ tone: "error", lines: [errorText(e)] });
           });
         };
-        input.oninput = () => drafts.set(cell, input.value);
+        input.oninput = () => begin(cell, stored, input.value);
         input.onblur = commit;
         input.onkeydown = (ev) => {
           if (imeBusy(ev, composition.active)) return;
@@ -751,7 +758,7 @@ export const glossPanel: PanelDef = {
     function notesBlock(v: GlossView): HTMLElement {
       const at = ids();
       const box = h("div", { className: "gl-notes" }, h("h3", { textContent: "Notes" }));
-      const field = (cell: string, stored: string, placeholder: string, save: (body: string) => void) => {
+      const field = (cell: string, stored: string, placeholder: string, save: (body: string, base: string) => void) => {
         const input = h("input", { className: "gl-free-input", value: drafts.get(cell) ?? stored, spellcheck: true, placeholder });
         input.dataset.cell = cell;
         const commit = () => {
@@ -759,9 +766,9 @@ export const glossPanel: PanelDef = {
           if (draft === undefined) return;
           drafts.delete(cell);
           if (draft.trim() === stored.trim()) return;
-          save(draft);
+          save(draft, bases.get(cell) ?? stored);
         };
-        input.oninput = () => drafts.set(cell, input.value);
+        input.oninput = () => begin(cell, stored, input.value);
         input.onblur = commit;
         input.onkeydown = (ev) => {
           if (imeBusy(ev, composition.active)) return;
@@ -777,7 +784,7 @@ export const glossPanel: PanelDef = {
       };
       if (at === null) return box;
       for (const n of v.segmentNotes) {
-        box.append(field(`n:${n.id}`, n.body, "Empty to delete this note", (body) => void run(() => glossSetNote({ ...at, noteId: n.id, body }))));
+        box.append(field(`n:${n.id}`, n.body, "Empty to delete this note", (body, base) => void run(() => glossSetNote({ ...at, noteId: n.id, body, base }))));
       }
       const fresh = field(`n:new:${v.segmentId}`, "", v.segmentNotes.length === 0 ? "Add a note about this sentence (Enter keeps it)" : "Add another note", (body) => {
         if (body.trim() !== "") void run(() => glossAddNote({ ...at, body }));

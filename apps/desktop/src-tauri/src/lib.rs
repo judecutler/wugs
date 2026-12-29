@@ -1376,11 +1376,15 @@ fn edit_segment_content(
     text_id: String,
     segment_id: String,
     content: String,
+    base: Option<String>,
     expect: Option<Vec<session::SegmentCheckView>>,
 ) -> Result<EditResult, String> {
     s.run(move |s| match expect {
         Some(e) => session::edit_segment_content_checked(s, &text_id, &segment_id, &content, &e),
-        None => session::edit_segment_content(s, &text_id, &segment_id, &content),
+        None => {
+            let content = session::merge_typed(s, &segment_id, "content", base.as_deref(), content)?;
+            session::edit_segment_content(s, &text_id, &segment_id, &content)
+        }
     })
 }
 
@@ -1477,8 +1481,11 @@ fn gloss_add_note(s: State<SessionThread>, text_id: String, segment_id: String, 
 }
 
 #[tauri::command(async)]
-fn gloss_set_note(s: State<SessionThread>, text_id: String, segment_id: String, note_id: String, body: String) -> Result<GlossEdit, String> {
-    s.run(move |s| gloss::gloss_set_note(s, &text_id, &segment_id, &note_id, &body))
+fn gloss_set_note(s: State<SessionThread>, text_id: String, segment_id: String, note_id: String, body: String, base: Option<String>) -> Result<GlossEdit, String> {
+    s.run(move |s| {
+        let body = session::merge_typed(s, &note_id, "body", base.as_deref(), body)?;
+        gloss::gloss_set_note(s, &text_id, &segment_id, &note_id, &body)
+    })
 }
 
 #[tauri::command(async)]
@@ -1577,8 +1584,11 @@ fn field_session_add(s: State<SessionThread>, date: String) -> Result<field_sess
     s.run(move |s| field_sessions::add(s, &date))
 }
 #[tauri::command(async)]
-fn field_session_set(s: State<SessionThread>, session: String, field: String, value: String) -> Result<field_sessions::SessionsView, String> {
-    s.run(move |s| field_sessions::set(s, &session, &field, &value))
+fn field_session_set(s: State<SessionThread>, session: String, field: String, value: String, base: Option<String>) -> Result<field_sessions::SessionsView, String> {
+    s.run(move |s| {
+        let value = session::merge_typed(s, &session, &field, base.as_deref(), value)?;
+        field_sessions::set(s, &session, &field, &value)
+    })
 }
 #[tauri::command(async)]
 fn field_session_person(s: State<SessionThread>, session: String, person: String, add: bool) -> Result<field_sessions::SessionsView, String> {
@@ -1637,8 +1647,11 @@ fn lexicon_add(s: State<SessionThread>, lemma: String, gloss: String) -> Result<
 }
 
 #[tauri::command(async)]
-fn lexicon_set_field(s: State<SessionThread>, id: String, field: String, value: String) -> Result<lexicon::EntryEdit, String> {
-    s.run(move |s| lexicon::lexicon_set_field(s, &id, &field, &value))
+fn lexicon_set_field(s: State<SessionThread>, id: String, field: String, value: String, base: Option<String>) -> Result<lexicon::EntryEdit, String> {
+    s.run(move |s| {
+        let value = session::merge_typed(s, &id, &field, base.as_deref(), value)?;
+        lexicon::lexicon_set_field(s, &id, &field, &value)
+    })
 }
 
 #[tauri::command(async)]
@@ -1673,8 +1686,11 @@ fn lexicon_set_sense_gloss(s: State<SessionThread>, sense_id: String, gloss: Str
 }
 
 #[tauri::command(async)]
-fn lexicon_set_sense_text(s: State<SessionThread>, sense_id: String, field: String, text: String) -> Result<lexicon::EntryEdit, String> {
-    s.run(move |s| lexicon::lexicon_set_sense_text(s, &sense_id, &field, &text))
+fn lexicon_set_sense_text(s: State<SessionThread>, sense_id: String, field: String, text: String, base: Option<String>) -> Result<lexicon::EntryEdit, String> {
+    s.run(move |s| {
+        let text = session::merge_typed(s, &sense_id, &field, base.as_deref(), text)?;
+        lexicon::lexicon_set_sense_text(s, &sense_id, &field, &text)
+    })
 }
 
 /// Copy a picture into the project and show it with a sense (a picture dictionary).
@@ -1704,8 +1720,11 @@ fn lexicon_example_from(s: State<SessionThread>, sense_id: String, segment_id: S
 }
 
 #[tauri::command(async)]
-fn lexicon_set_example(s: State<SessionThread>, example_id: String, field: String, text: String) -> Result<lexicon::EntryEdit, String> {
-    s.run(move |s| lexicon::lexicon_set_example(s, &example_id, &field, &text))
+fn lexicon_set_example(s: State<SessionThread>, example_id: String, field: String, text: String, base: Option<String>) -> Result<lexicon::EntryEdit, String> {
+    s.run(move |s| {
+        let text = session::merge_typed(s, &example_id, &field, base.as_deref(), text)?;
+        lexicon::lexicon_set_example(s, &example_id, &field, &text)
+    })
 }
 
 #[tauri::command(async)]
