@@ -103,7 +103,10 @@ def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, file
         const tier = s.tiers.find((x) => x.kind === 'symbolic-association'); const gone = s.segments.find((x) => x.tier === tier.id); await api.deleteSegment({ textId: s.id, segmentId: gone.id }); await store.refreshText(); await press(t, 'Fit');
         const spot = () => { const r = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); return `${r.top} ${r.height}`; };
         for (let was = '', still = 0; still < 10; still = spot() === was ? still + 1 : 0) { was = spot(); await wait(100); }
-        addEventListener('dblclick', (e) => (window.__double = [e.clientX, e.clientY, spot()]), { capture: true, once: true });
+        const seen = () => { const c = t.querySelector('canvas').getBoundingClientRect(); const b = t.querySelector('.tl-lane-bar'); return { spot: spot(), canvas: [c.left, c.top, c.width, c.height], bar: [b.scrollTop, b.scrollHeight, b.clientHeight, b.hidden], rows: [...t.querySelectorAll('.tl-gutter-tier')].map((r) => [r.textContent, r.getBoundingClientRect().top]) }; };
+        window.__double = [];
+        for (const kind of ['mousedown', 'dblclick']) addEventListener(kind, (e) => window.__double.push([kind, e.clientX, e.clientY, e.offsetX, e.offsetY, e.target.className || e.target.tagName, seen()]), { capture: true });
+        new MutationObserver(() => { const i = t.querySelector('input.tl-edit:not([hidden])'); if (i) window.__double.push(['editor', i.value, i.style.top, i.style.left]); }).observe(t, { subtree: true, attributes: true, childList: true, attributeFilter: ['hidden', 'style'] });
         const host = store.getState().text.segments.find((x) => x.id === gone.parent); const row = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); const c = t.querySelector('canvas').getBoundingClientRect();
         const [m, sec] = t.querySelector('.tl-clock-total').textContent.split(':').map(Number); const length = (m * 60 + sec) * 1000;
         if (row.bottom > t.getBoundingClientRect().bottom) throw new Error('the track is out of sight');
