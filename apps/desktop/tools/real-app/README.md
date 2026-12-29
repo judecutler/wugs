@@ -7,7 +7,7 @@ CI runs it on Linux (WebKitGTK) and Windows (WebView2). macOS has no WebDriver f
 On Debian or Ubuntu:
 
 ```
-sudo apt-get install webkit2gtk-driver xvfb dbus-daemon
+sudo apt-get install webkit2gtk-driver xvfb dbus-daemon    # webkitgtk-webdriver from Ubuntu 26.04 on
 cargo install tauri-driver --locked
 cd apps/desktop && npm ci && (cd src-tauri && cargo build)
 python3 tools/real-app/test.py
