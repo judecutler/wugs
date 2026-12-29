@@ -6,7 +6,7 @@ import { corpusImport, corpusPreview, corpusStop, errorText, onCorpusProgress } 
 import { localDay } from "../dates";
 import { h } from "../dom";
 import { getState, reloadTexts, selectText, showToast } from "../store";
-import { holdsLine, progressLine, startWith, takeLine, takeOf, type CorpusPreview } from "./corpora";
+import { holdsLine, oursAtFirst, progressLine, readsLine, startWith, takeLine, takeOf, type CorpusPreview } from "./corpora";
 
 export function corpusForm(): HTMLElement {
   let path = "";
@@ -15,6 +15,7 @@ export function corpusForm(): HTMLElement {
   let take = "";
   let random = false;
   let licence = "";
+  let ours = false;
 
   const body = h("div", { className: "corpus-body" });
   const status = h("p", { className: "note", role: "status" });
@@ -44,6 +45,7 @@ export function corpusForm(): HTMLElement {
       take = String(startWith(seen));
       random = seen.shape === "jsonLines" && seen.items > startWith(seen);
       licence = seen.licence;
+      ours = oursAtFirst(seen);
     } catch (e) {
       showToast({ tone: "error", lines: [errorText(e)] });
     }
@@ -62,7 +64,7 @@ export function corpusForm(): HTMLElement {
     status.textContent = "Reading the file…";
     const unlisten = await onCorpusProgress((at) => (status.textContent = progressLine(at, many)));
     try {
-      const r = await corpusImport({ asked: { path, take: many, random, licence, date: localDay(new Date()) } });
+      const r = await corpusImport({ asked: { path, take: many, random, licence, oursOnly: ours, date: localDay(new Date()) } });
       showToast({ tone: "info", lines: r.lines });
       const now = getState();
       if (now.kind === "open" && now.info.path === project) {
@@ -105,12 +107,16 @@ export function corpusForm(): HTMLElement {
       say();
     };
     const spread = h("input", { type: "checkbox", checked: random, disabled: doing !== "", onchange: () => (random = spread.checked) });
+    const mine = h("input", { type: "checkbox", className: "corpus-ours", checked: ours, disabled: doing !== "", onchange: () => (ours = mine.checked) });
+    const reads = readsLine(p);
     say();
     body.replaceChildren(
       h("p", { className: "corpus-holds", textContent: holdsLine(p) }),
       h("ul", { className: "corpus-first" }, ...p.first.map((t) => h("li", { textContent: t, dir: "auto" }))),
       h("label", {}, "Bring in ", count, p.shape === "leipzig" ? " sentences" : " documents"),
       p.items > 1 ? h("label", {}, spread, " Pick them at random from the whole file, not the first ones") : "",
+      reads === "" ? "" : h("p", { className: "note corpus-reads", textContent: reads }),
+      reads === "" ? "" : h("label", {}, mine, " Leave out what reads like another language"),
       h("label", {}, "Licence ", terms),
       says,
       h("div", { className: "share-row" }, go, doing === "importing" ? h("button", { type: "button", className: "corpus-stop", textContent: "Stop", title: "Stop after the texts being written now; what came in stays", onclick: () => void corpusStop() }) : null, pick),

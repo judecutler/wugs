@@ -14,6 +14,8 @@ export type CorpusPreview = {
   first: string[];
   /** The most one import takes. */
   most: number;
+  /** The first documents beside the project's own texts; null when they cannot be judged. */
+  reads: { judged: number; like: number; unsure: number } | null;
 };
 
 const n = (x: number): string => Math.round(x).toLocaleString("en");
@@ -21,6 +23,19 @@ const unit = (p: CorpusPreview, k: number): string => (p.shape === "leipzig" ? (
 
 export const holdsLine = (p: CorpusPreview): string =>
   `«${p.name}» holds ${n(p.items)} ${unit(p, p.items)}, about ${n(p.words)} words.${p.unread > 0 ? ` ${n(p.unread)} ${p.unread === 1 ? "line" : "lines"} could not be read.` : ""}`;
+
+/** How the documents read beside the project's own texts, and what to make of it. */
+export function readsLine(p: CorpusPreview): string {
+  const r = p.reads;
+  if (r === null || r.judged === 0) return "";
+  const of = r.judged < p.items ? `Of the first ${n(r.judged)} documents` : `Of the ${n(r.judged)} ${unit(p, r.judged)}`;
+  const other = r.judged - r.like - r.unsure;
+  const line = `${of}, ${n(r.like)} read like your texts${r.unsure > 0 ? `, ${n(r.unsure)} may` : ""} and ${n(other)} ${other === 1 ? "does" : "do"} not.`;
+  return r.like * 10 < r.judged ? `${line} The file may be in another language, or your texts may use another spelling (IPA, say): read the lines above before you decide.` : line;
+}
+
+/** Ticked to start with only where the check clearly works on this file. */
+export const oursAtFirst = (p: CorpusPreview): boolean => p.reads !== null && p.reads.like * 2 >= p.reads.judged && p.reads.like + p.reads.unsure < p.reads.judged;
 
 /** Where to start: everything when it is small, else a sample to look at first. */
 export const START = { leipzig: 100_000, jsonLines: 500 } as const;

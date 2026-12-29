@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use wugs_core::WrittenRow;
 
 use crate::interchange::plural;
+use crate::langid::{Model, Verdict};
 use crate::session::{self, Session};
 
 /// Each document is a text with a sync scope, and so a log folder, of its own.
@@ -32,6 +33,8 @@ pub const MAX_DOCUMENTS: usize = 5000;
 const SENTENCES_A_TEXT: usize = 500;
 /// The largest Leipzig corpus on offer.
 pub const MAX_SENTENCES: usize = 1_000_000;
+/// Documents judged for the preview: enough for a share, quick on any file.
+const JUDGED: usize = 1000;
 /// A longer line is no document but a damaged or hostile file.
 const MAX_LINE: usize = 16 << 20;
 /// Sentences written before the session thread is let go for other work.
@@ -70,6 +73,17 @@ pub struct Preview {
     pub first: Vec<String>,
     /// The most one import takes.
     pub most: usize,
+    /// How the first documents read beside the project's own texts; none
+    /// for loose sentences (too short to judge) or a project with little text.
+    pub reads: Option<Reads>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reads {
+    pub judged: usize,
+    pub like: usize,
+    pub unsure: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,6 +95,9 @@ pub struct Asked {
     /// Spread over the whole file, not the first ones.
     pub random: bool,
     pub licence: String,
+    /// Leave out what reads like another language than the project's texts.
+    #[serde(default)]
+    pub ours_only: bool,
     /// The person's own date, for "accessed".
     pub date: String,
 }
@@ -350,8 +367,10 @@ fn each(path: &Path, shape: Shape, with_origins: bool, mut f: impl FnMut(Option<
     }
 }
 
-pub fn preview(path: &Path) -> Result<Preview, String> {
+pub fn preview(path: &Path, model: Option<&Model>) -> Result<Preview, String> {
     let shape = shape_of(path)?;
+    let model = model.filter(|_| shape == Shape::JsonLines);
+    let mut reads = model.map(|_| Reads::default());
     let (mut items, mut words, mut unread, mut first, mut licences) = (0, 0, 0, Vec::new(), BTreeSet::new());
     each(path, shape, false, |item| {
         let Some(i) = item else {
@@ -360,6 +379,14 @@ pub fn preview(path: &Path) -> Result<Preview, String> {
         };
         items += 1;
         words += i.text.lines().map(|l| wugs_model::words_of(l).len()).sum::<usize>();
+        if let (Some(m), Some(r)) = (model, reads.as_mut().filter(|r| r.judged < JUDGED)) {
+            r.judged += 1;
+            match m.read(&i.text.lines().collect::<Vec<_>>()).verdict {
+                Verdict::Yes => r.like += 1,
+                Verdict::Unsure => r.unsure += 1,
+                Verdict::No | Verdict::Unknown => {}
+            }
+        }
         if first.len() < 3 {
             first.push(i.text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect());
         }
@@ -379,7 +406,7 @@ pub fn preview(path: &Path) -> Result<Preview, String> {
         Shape::JsonLines => String::new(),
     };
     let most = if shape == Shape::Leipzig { MAX_SENTENCES } else { MAX_DOCUMENTS };
-    Ok(Preview { shape, name: corpus_name(path), items, words, unread, licence, first, most })
+    Ok(Preview { shape, name: corpus_name(path), items, words, unread, licence, first, most, reads })
 }
 
 /// Which of `items` to take: `take` of them spread at random, the same ones
@@ -429,15 +456,23 @@ pub struct Tally {
     sentences: usize,
     again: usize,
     restricted: usize,
-    twice: usize,
+    left: Left,
     stopped: bool,
     /// Texts of the project by title, read once.
     titles: Option<HashMap<String, Vec<String>>>,
 }
 
+/// What was read but not brought in.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Left {
+    twice: usize,
+    foreign: usize,
+}
+
 /// Read what was asked for and hand it on as texts, a group at a time.
-/// `write` gets the group and how far the reading is, and says whether to go on.
-pub fn read(asked: &Asked, mut write: impl FnMut(Vec<Ready>, usize) -> Result<bool, String>) -> Result<usize, String> {
+/// `write` gets the group and how many are taken so far, and says whether to
+/// go on; it is asked with no texts now and then, so a long search can be stopped.
+pub fn read(asked: &Asked, model: Option<&Model>, mut write: impl FnMut(Vec<Ready>, usize) -> Result<bool, String>) -> Result<Left, String> {
     let path = PathBuf::from(&asked.path);
     let shape = shape_of(&path)?;
     let most = if shape == Shape::Leipzig { MAX_SENTENCES } else { MAX_DOCUMENTS };
@@ -448,11 +483,15 @@ pub fn read(asked: &Asked, mut write: impl FnMut(Vec<Ready>, usize) -> Result<bo
     let name = corpus_name(&path);
     let licence = asked.licence.split_whitespace().collect::<Vec<_>>().join(" ");
     let picked = if asked.random {
-        let mut n = 0;
+        let (mut n, mut go) = (0, true);
         each(&path, shape, false, |i| {
             n += usize::from(i.is_some());
-            Ok(true)
+            go = n % 5000 != 0 || write(Vec::new(), 0)?;
+            Ok(go)
         })?;
+        if !go {
+            return Ok(Left::default());
+        }
         (n > take).then(|| sample(&name, n, take))
     } else {
         None
@@ -469,15 +508,30 @@ pub fn read(asked: &Asked, mut write: impl FnMut(Vec<Ready>, usize) -> Result<bo
         }
         finish(format!("{name} {part:04}"), units, details, "", &licence, &asked.date)
     };
-    let (mut at, mut taken, mut waiting, mut held, mut loose, mut part, mut twice) = (0, 0, Vec::new(), 0, Vec::new(), 1, 0);
+    let (mut at, mut taken, mut waiting, mut held, mut loose, mut part, mut left) = (0, 0, Vec::new(), 0, Vec::new(), 1, Left::default());
     let mut seen: HashSet<u64> = HashSet::new();
     let mut go = true;
     each(&path, shape, true, |item| {
-        let Some(i) = item else { return Ok(true) };
+        let Some(mut i) = item else { return Ok(true) };
         let here = at;
         at += 1;
+        if at % 5000 == 0 && !write(Vec::new(), taken)? {
+            go = false;
+            return Ok(false);
+        }
         if picked.as_ref().is_some_and(|p| !p.contains(&here)) {
             return Ok(true);
+        }
+        if let Some(m) = model.filter(|_| asked.ours_only && shape == Shape::JsonLines) {
+            let paragraphs: Vec<&str> = i.text.lines().collect();
+            let r = m.read(&paragraphs);
+            if r.verdict == Verdict::No {
+                left.foreign += 1;
+                return Ok(true);
+            }
+            if !r.foreign.is_empty() {
+                i.text = paragraphs.iter().enumerate().filter(|(n, _)| !r.foreign.contains(n)).map(|(_, p)| *p).collect::<Vec<_>>().join("\n");
+            }
         }
         taken += 1;
         match shape {
@@ -502,7 +556,7 @@ pub fn read(asked: &Asked, mut write: impl FnMut(Vec<Ready>, usize) -> Result<bo
                         waiting.push(finish(title, units, details, &i.licence, &licence, &asked.date));
                     }
                 } else {
-                    twice += 1;
+                    left.twice += 1;
                 }
             }
         }
@@ -520,7 +574,7 @@ pub fn read(asked: &Asked, mut write: impl FnMut(Vec<Ready>, usize) -> Result<bo
             write(waiting, taken)?;
         }
     }
-    Ok(twice)
+    Ok(left)
 }
 
 fn finish(title: String, units: Vec<(String, String)>, mut details: Vec<(&'static str, String)>, own: &str, asked: &str, date: &str) -> Ready {
@@ -584,8 +638,11 @@ pub fn report(t: Tally) -> Added {
     if t.again > 0 {
         lines.push(format!("{} already here, so not added again.", plural(t.again, "text was", "texts were")));
     }
-    if t.twice > 0 {
-        lines.push(format!("{} twice in the file and came in once.", plural(t.twice, "document was", "documents were")));
+    if t.left.twice > 0 {
+        lines.push(format!("{} twice in the file and came in once.", plural(t.left.twice, "document was", "documents were")));
+    }
+    if t.left.foreign > 0 {
+        lines.push(format!("{} left out: they do not read like your texts.", plural(t.left.foreign, "document", "documents")));
     }
     if t.stopped {
         lines.push("Stopped. Run the same import again to add the rest.".into());
@@ -616,14 +673,19 @@ impl Importing {
     }
 
     /// `on` runs a group on the session thread and gives the tally back.
-    pub fn run(&self, asked: &Asked, progress: impl Fn(usize), on: impl Fn(Vec<Ready>, Tally) -> Result<Tally, String>) -> Result<Added, String> {
+    pub fn run(&self, asked: &Asked, model: Option<&Model>, progress: impl Fn(usize), on: impl Fn(Vec<Ready>, Tally) -> Result<Tally, String>) -> Result<Added, String> {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err("Another corpus is still coming in. Wait for it, or stop it first.".into());
         }
         let _free = Free(&self.busy);
         self.stop.store(false, Ordering::SeqCst);
         let mut tally = Tally::default();
-        let twice = read(asked, |group, at| {
+        let left = read(asked, model, |group, at| {
+            tally.stopped = self.stop.load(Ordering::SeqCst);
+            if group.is_empty() {
+                progress(at);
+                return Ok(!tally.stopped);
+            }
             // Should this group fail, the count of what is in stays right.
             let before = Tally { titles: None, first: tally.first.clone(), ..tally };
             tally = match on(group, std::mem::take(&mut tally)) {
@@ -637,8 +699,8 @@ impl Importing {
             tally.stopped = self.stop.load(Ordering::SeqCst);
             Ok(!tally.stopped)
         });
-        match twice {
-            Ok(n) => tally.twice = n,
+        match left {
+            Ok(n) => tally.left = n,
             // What came in before the trouble stays, and the person is told both.
             Err(e) if tally.texts + tally.again > 0 => {
                 let mut r = report(tally);
@@ -690,12 +752,12 @@ mod tests {
     }
 
     fn ask(p: &Path, take: usize, random: bool, licence: &str) -> Asked {
-        Asked { path: p.to_string_lossy().into_owned(), take, random, licence: licence.into(), date: "2026-12-30".into() }
+        Asked { path: p.to_string_lossy().into_owned(), take, random, licence: licence.into(), ours_only: false, date: "2026-12-30".into() }
     }
 
     fn import(s: &std::cell::RefCell<Session>, asked: &Asked) -> Added {
         Importing::default()
-            .run(asked, |_| {}, |g, mut t| {
+            .run(asked, None, |_| {}, |g, mut t| {
                 write(&mut s.borrow_mut(), &g, &mut t)?;
                 Ok(t)
             })
@@ -714,7 +776,7 @@ mod tests {
     fn a_leipzig_archive_comes_in_as_texts_that_say_where_from() {
         let d = dir("leipzig");
         let file = leipzig(&d, 1203);
-        let v = preview(&file).unwrap();
+        let v = preview(&file, None).unwrap();
         assert_eq!((v.shape, v.items, v.words, v.unread, v.licence.as_str(), v.name.as_str()), (Shape::Leipzig, 1203, 3609, 0, "CC BY", "kan_news_2021_10K"));
         let mut session: Session = None;
         crate::sample::open_sample(&mut session, &d.join("p"), "tester").unwrap();
@@ -761,7 +823,7 @@ mod tests {
         );
         // Two gzip files joined, and no line end at the last line.
         gz(&file, &[a.as_bytes(), b.as_bytes()]);
-        let v = preview(&file).unwrap();
+        let v = preview(&file, None).unwrap();
         assert_eq!((v.shape, v.items, v.unread, v.licence.as_str()), (Shape::JsonLines, 4, 2, ""));
         let mut session: Session = None;
         crate::sample::open_sample(&mut session, &d.join("p"), "tester").unwrap();
@@ -777,6 +839,45 @@ mod tests {
     }
 
     #[test]
+    fn documents_in_another_language_can_be_left_out() {
+        let d = dir("ours");
+        let talk = |syllables: [&str; 6], seed: u64| {
+            let mut x = seed;
+            let mut next = || {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                (x >> 33) as usize % 6
+            };
+            (0..70).map(|_| (0..3).map(|_| syllables[next()]).collect::<String>()).collect::<Vec<_>>().join(" ")
+        };
+        let ours = |seed| talk(["ke", "si", "tu", "na", "lo", "mi"], seed);
+        let theirs = |seed| talk(["stra", "vik", "zhu", "dno", "gor", "chek"], seed);
+        let model = Model::learn(&(0..20).map(ours).collect::<Vec<_>>()).unwrap();
+        let file = d.join("m.jsonl");
+        let body: String = (100..110).map(|n| serde_json::json!({ "text": if n % 2 == 0 { ours(n) } else { theirs(n) }, "url": format!("https://a.example/{n}") }).to_string() + "\n").collect::<String>()
+            + &(serde_json::json!({ "text": format!("{}\n{}\n{}", ours(200), theirs(200), ours(201)), "url": "https://a.example/mixed" }).to_string() + "\n");
+        std::fs::write(&file, body).unwrap();
+        assert_eq!(preview(&file, Some(&model)).unwrap().reads, Some(Reads { judged: 11, like: 6, unsure: 0 }));
+        let got = |ours_only, take| {
+            let mut out: Vec<Ready> = Vec::new();
+            let left = read(&Asked { ours_only, ..ask(&file, take, false, "") }, Some(&model), |g, _| {
+                out.extend(g);
+                Ok(true)
+            })
+            .unwrap();
+            (out, left)
+        };
+        let (all, left) = got(false, 100);
+        assert_eq!((all.len(), left), (11, Left::default()));
+        let (kept, left) = got(true, 100);
+        assert_eq!((kept.len(), left.foreign), (6, 5));
+        // A foreign paragraph goes and its document stays.
+        assert!(kept[5].units.iter().all(|(u, _)| !u.contains("vik")) && kept[5].units.len() == 2);
+        // As many as asked for, not as many as looked at.
+        assert_eq!(got(true, 3).0.len(), 3);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_sample_is_spread_and_the_same_each_time() {
         let s = sample("x", 1000, 50);
         assert_eq!((s.len(), s.clone()), (50, sample("x", 1000, 50)));
@@ -787,7 +888,7 @@ mod tests {
         std::fs::write(&file, (0..100).map(|i| format!("{{\"text\":\"Kesi {i}.\"}}\n")).collect::<String>()).unwrap();
         let titles = |random| {
             let mut out = Vec::new();
-            read(&ask(&file, 10, random, "x"), |g, _| {
+            read(&ask(&file, 10, random, "x"), None, |g, _| {
                 out.extend(g.into_iter().map(|r| r.title));
                 Ok(true)
             })
@@ -812,15 +913,15 @@ mod tests {
             Ok(t)
         };
         let i = Importing::default();
-        let r = i.run(&ask(&file, 5000, false, "CC BY"), |_| i.stop(), on).unwrap();
+        let r = i.run(&ask(&file, 5000, false, "CC BY"), None, |_| i.stop(), on).unwrap();
         assert_eq!(r.lines[0], "4 new texts, 2000 sentences. Each keeps where it came from in its details.");
         assert_eq!(r.lines.last().unwrap(), "Stopped. Run the same import again to add the rest.");
-        let r = i.run(&ask(&file, 5000, false, "CC BY"), |_| {}, on).unwrap();
+        let r = i.run(&ask(&file, 5000, false, "CC BY"), None, |_| {}, on).unwrap();
         assert_eq!(r.lines, ["6 new texts, 3000 sentences. Each keeps where it came from in its details.", "4 texts were already here, so not added again."]);
         // A group that cannot be written leaves the count of the ones before it.
         let calls = std::cell::Cell::new(0);
         let r = i
-            .run(&ask(&file, 5000, true, ""), |_| {}, |g, t| {
+            .run(&ask(&file, 5000, true, ""), None, |_| {}, |g, t| {
                 calls.set(calls.get() + 1);
                 if calls.get() == 2 { Err("the disk is full".into()) } else { on(g, t) }
             })
@@ -830,8 +931,8 @@ mod tests {
         let whole = std::fs::read(&file).unwrap();
         let cut = d.join("cut.tar.gz");
         std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
-        assert!(preview(&cut).unwrap_err().contains("damaged"));
-        assert!(preview(&d.join("a.parquet")).unwrap_err().contains("Parquet"));
+        assert!(preview(&cut, None).unwrap_err().contains("damaged"));
+        assert!(preview(&d.join("a.parquet"), None).unwrap_err().contains("Parquet"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -852,7 +953,7 @@ mod tests {
         let list = d.join("kan_web_2020_1M-sentences.txt");
         std::fs::write(&list, (1..=many).map(|i| format!("{i}\tK{}.\n", words(i))).collect::<String>()).unwrap();
         let t = std::time::Instant::now();
-        println!("preview {} in {:?}", preview(&list).unwrap().words, t.elapsed());
+        println!("preview {} in {:?}", preview(&list, None).unwrap().words, t.elapsed());
         let t = std::time::Instant::now();
         println!("{} in {:?}", import(&session, &ask(&list, MAX_SENTENCES, false, "CC BY")).lines[0], t.elapsed());
         for _ in 0..2 {
@@ -876,7 +977,7 @@ mod tests {
             f.write_all(&ruzstd::encoding::compress_to_vec(part.as_bytes(), ruzstd::encoding::CompressionLevel::Fastest)).unwrap();
         }
         drop(f);
-        assert_eq!(preview(&file).unwrap().items, 2);
+        assert_eq!(preview(&file, None).unwrap().items, 2);
         let mut seen = Vec::new();
         let long = format!("a\n{}\nb", "x".repeat(MAX_LINE + 5));
         lines(long.as_bytes(), |l| {

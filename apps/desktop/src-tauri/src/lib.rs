@@ -747,16 +747,20 @@ async fn wikipedia_import(s: State<'_, SessionThread>, wiki: String, titles: Vec
 
 /// What a ready-made corpus holds, before anything comes in.
 #[tauri::command]
-async fn corpus_preview(path: String) -> Result<corpora::Preview, String> {
-    tauri::async_runtime::spawn_blocking(move || corpora::preview(std::path::Path::new(&path))).await.map_err(|e| e.to_string())?
+async fn corpus_preview(s: State<'_, SessionThread>, path: String) -> Result<corpora::Preview, String> {
+    let passages = s.run(|s| langid::passages(session::project(s)?))?;
+    tauri::async_runtime::spawn_blocking(move || corpora::preview(std::path::Path::new(&path), langid::Model::learn(&passages).as_ref())).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn corpus_import(app: AppHandle, asked: corpora::Asked) -> Result<corpora::Added, String> {
-    let root = app.state::<SessionThread>().run(session::project_root)?;
+    let ours_only = asked.ours_only;
+    let (root, passages) = app.state::<SessionThread>().run(move |s| Ok((session::project_root(s)?, if ours_only { langid::passages(session::project(s)?)? } else { Vec::new() })))?;
     tauri::async_runtime::spawn_blocking(move || {
+        let model = langid::Model::learn(&passages);
         app.state::<corpora::Importing>().run(
             &asked,
+            model.as_ref(),
             |at| {
                 app.emit("corpus-progress", at).ok();
             },
