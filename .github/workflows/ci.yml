@@ -71,3 +71,38 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: cargo test
         working-directory: apps/desktop/src-tauri
+
+  # wugs itself, its Rust backend and the system's webview, worked through WebDriver
+  # (apps/desktop/tools/real-app). macOS has no WebDriver for app webviews.
+  real-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Tauri system dependencies and the webview's driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb dbus-daemon
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          key: real-app
+      - run: cargo install tauri-driver --locked
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: cargo build
+        working-directory: apps/desktop/src-tauri
+      - run: python3 tools/real-app/test.py --out real-app-shots
+        shell: bash
+        working-directory: apps/desktop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-app-${{ matrix.os }}
+          path: apps/desktop/real-app-shots
+          retention-days: 7

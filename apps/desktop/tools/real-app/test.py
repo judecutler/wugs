@@ -1,0 +1,198 @@
+"""The real app, end to end: the tutorial, every panel in every kit, and the
+features a mocked backend cannot vouch for. See README.md.
+
+    python3 tools/real-app/test.py [--out DIR] [--only TEXT]
+"""
+
+import argparse
+import gzip
+import io
+import json
+import random
+import sys
+import tarfile
+import tempfile
+import traceback
+from pathlib import Path
+
+from drive import DESKTOP, App
+
+STEPS = []
+
+
+def step(f):
+    STEPS.append(f)
+    return f
+
+
+def check(ok, what):
+    if not ok:
+        raise AssertionError(what)
+
+
+def words(rng, syllables, n):
+    return " ".join("".join(rng.choice(syllables) for _ in range(rng.randint(2, 3))) for _ in range(n))
+
+
+def make_files(at: Path):
+    """Invented text in two invented languages: a corpus, a Leipzig archive and a text file."""
+    rng = random.Random(4)
+    ours, theirs = "ke si tu na lo mi ra pe wi ko".split(), "stra vik zhu dno gor chek blyn oy".split()
+    doc = lambda s, n: "\n".join(" ".join(words(rng, s, rng.randint(6, 14)).capitalize() + "." for _ in range(4)) for _ in range(n))
+    with gzip.open(at / "kanu.jsonl.gz", "wt", encoding="utf-8") as f:
+        for i in range(120):
+            f.write(json.dumps({"text": doc(theirs if i % 4 == 0 else ours, 3), "url": f"https://s{i % 7}.example/{i}", "timestamp": "2023-05-02T00:00:00Z"}) + "\n")
+    (at / "ours.txt").write_text("\n\n".join(doc(ours, 4) for _ in range(12)), encoding="utf-8")
+    with tarfile.open(at / "kan_news_2021_10K.tar.gz", "w:gz") as t:
+        for name, body in [("sentences", "".join(f"{i}\t{words(rng, ours, 8).capitalize()}.\n" for i in range(1, 701))), ("sources", "1\thttps://a.example/x\t2021-03-01\n"), ("inv_so", "".join(f"1\t{i}\n" for i in range(1, 701)))]:
+            data = body.encode()
+            head = tarfile.TarInfo(f"kan_news_2021_10K/kan_news_2021_10K-{name}.txt")
+            head.size = len(data)
+            t.addfile(head, io.BytesIO(data))
+
+
+@step
+def the_tutorial_opens(app, files):
+    title = app.run("await press(document, 'Tutorial'); await until(() => store.getState().text, 'the tutorial'); (await until(() => button(document, 'Skip the tour'), 'the tour')).click(); return store.getState().text.title;")
+    check(title == "Counting to six (tutorial)", title)
+
+
+@step
+def a_table_is_kept_in_the_notebook(app, files):
+    book = app.run(
+        """const f = await show('frequencies'); await until(() => f.querySelector('tbody tr'), 'the list'); await press(f, 'Copy table'); const n = await show('notebook'); await press(n, 'Keep');
+        await until(() => n.querySelector('.nb-entries > li'), 'the entry'); type(n.querySelector('.nb-note'), 'Five numbers.'); type(n.querySelector('.nb-title'), 'A first look');
+        let b; await until(() => ((async () => { b = await api.notebookView(); })(), b?.title === 'A first look' && b.entries[0]?.note === 'Five numbers.'), 'the words saved'); return b;"""
+    )
+    e = book["entries"][0]
+    check(e["holds"] == "table" and "wʌn\t1" in e["kept"] and e["from"] == "Frequencies", e)
+
+
+@step
+def a_recording_is_split_into_two_texts_and_back(app, files):
+    made, after = app.run(
+        """const t = await show('timeline'); await until(() => /[1-9]/.test(t.querySelector('.tl-clock-total').textContent), 'the recording');
+        // The sound loads a moment after the waveform, and loading it puts the playhead back at the start.
+        await wait(1500); const c = t.querySelector('canvas').getBoundingClientRect(); const at = { clientX: c.left + c.width / 2, clientY: c.top + 60, bubbles: true, button: 0 };
+        t.querySelector('canvas').dispatchEvent(new MouseEvent('mousedown', at)); window.dispatchEvent(new MouseEvent('mouseup', at)); await until(() => /0:0[2-5]/.test(t.querySelector('.tl-clock-now').textContent), 'the playhead to move');
+        await press(t, 'More'); await press(t, 'Split into texts'); await press(await until(() => t.querySelector('.tl-split-text:not([hidden])'), 'the form'), 'Split');
+        await until(() => store.getState().texts.length === 2, 'a second text'); const made = store.getState().texts.map((x) => x.segments);
+        await press(t.querySelector('.tl-toolbar'), 'Undo'); await until(() => store.getState().texts.length === 1, 'the undo'); return [made, store.getState().texts.map((x) => x.segments)];"""
+    )
+    check(sum(made) == after[0] and min(made) > 0, (made, after))
+    check(not app.run("return [...document.querySelectorAll('.toast')].some((t) => t.innerText.includes('Open it'))"), "the toast still offers the text that was undone")
+
+
+@step
+def a_text_is_renamed_deleted_and_brought_back(app, files):
+    title = app.run(
+        """const p = await show('texts'); await press(p, 'Rename'); const i = await until(() => p.querySelector('.texts-rename input'), 'the field'); type(i, 'Counting, renamed'); p.querySelector('.texts-rename').requestSubmit();
+        await until(() => store.getState().texts[0].title === 'Counting, renamed', 'the new title'); await press(p, 'Delete…'); (await until(() => { const b = p.querySelector('.texts-delete'); return b && !b.disabled ? b : null; }, 'the delete button')).click();
+        await until(() => store.getState().texts.length === 0, 'the text gone'); (await until(() => button(document.querySelector('.toast') ?? document.body, 'Undo'), 'Undo in the message')).click(); await until(() => store.getState().text, 'the text back'); return store.getState().text.title;"""
+    )
+    check(title == "Counting, renamed", title)
+
+
+@step
+def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, files):
+    eaf = DESKTOP.parents[1] / "crates" / "wugs-elan" / "tests" / "fixtures" / "sample.eaf"
+    at = app.run(
+        """const r = await api.importFile({ path: args[0] }); await store.refreshAll(); await store.selectText(r.text); const t = await show('timeline'); await wait(500);
+        const { placed } = await import('/src/timeline/placed.ts'); const s = store.getState().text; const over = placed(s.segments).filter((x) => x.follows);
+        // One translation removed, so there is an empty place to write in.
+        const tier = s.tiers.find((x) => x.kind === 'symbolic-association'); const gone = s.segments.find((x) => x.tier === tier.id); await api.deleteSegment({ textId: s.id, segmentId: gone.id }); await store.refreshText(); await press(t, 'Fit'); await wait(300);
+        const host = store.getState().text.segments.find((x) => x.id === gone.parent); const row = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); const c = t.querySelector('canvas').getBoundingClientRect();
+        const [m, sec] = t.querySelector('.tl-clock-total').textContent.split(':').map(Number); const length = (m * 60 + sec) * 1000;
+        if (row.bottom > t.getBoundingClientRect().bottom) throw new Error('the track is out of sight');
+        return { dependent: over.length, tier: tier.id, host: host.id, x: c.left + (c.width * (host.startMs + host.endMs)) / 2 / length, y: row.top + row.height / 2 };""",
+        str(eaf),
+    )
+    check(at["dependent"] > 0, "no annotation took its time from another")
+    app.double_click(at["x"], at["y"])
+    new = app.run(
+        """const e = await until(() => document.querySelector('input.tl-edit:not([hidden])'), 'the text box'); type(e, 'written here'); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        return until(() => store.getState().text.segments.find((x) => x.content === 'written here'), 'the new annotation');"""
+    )
+    check(new["parent"] == at["host"] and new["tier"] == at["tier"] and new["startMs"] is None, new)
+
+
+@step
+def ready_made_corpora_come_in(app, files):
+    app.run("await api.importFile({ path: args[0] }); await store.refreshAll();", str(files / "ours.txt"))
+    seen, lines, ticks = app.run(
+        """const seen = await api.corpusPreview({ path: args[0] }); let ticks = 0; const un = await api.onCorpusProgress(() => ticks++);
+        const r = await api.corpusImport({ asked: { path: args[0], take: 100, random: true, licence: '', oursOnly: true, date: '2026-12-30' } }); un(); await store.reloadTexts(); return [seen, r.lines, ticks];""",
+        str(files / "kanu.jsonl.gz"),
+    )
+    check(seen["items"] == 120 and seen["reads"]["like"] == 90 and ticks > 0, (seen, ticks))
+    check("restricted" in lines[1] and "do not read like your texts" in lines[2], lines)
+    lines = app.run("const r = await api.corpusImport({ asked: { path: args[0], take: 700, random: false, licence: 'CC BY', oursOnly: false, date: '2026-12-30' } }); await store.reloadTexts(); return r.lines;", str(files / "kan_news_2021_10K.tar.gz"))
+    check(lines == ["2 new texts, 700 sentences. Each keeps where it came from in its details."], lines)
+
+
+@step
+def tables_for_python_and_r_are_written(app, files):
+    r = app.run("return api.exportTables({ folder: args[0], date: '2026-12-30', includeRestricted: false });", str(files))
+    at = Path(r["path"])
+    check(sorted(p.name for p in at.iterdir()) == ["README.md", "morphs.csv", "senses.csv", "sentences.csv", "start.R", "start.ipynb", "texts.csv", "words.csv"], list(at.iterdir()))
+    check(r["restrictedLeftOut"] > 0 and r["words"] > 5000, r)
+
+
+@step
+def every_panel_opens_in_every_kit(app, files):
+    ids = app.run("return Object.keys((await import('/src/panels/registry.ts')).PANELS);")
+    seen, blank = set(), []
+    for kit in ["org.wugs.scrolls", "org.wugs.glyphs", "org.wugs.tongues"]:
+        app.run("const w = await import('/src/kits/workspace.ts'); await w.useKit(args[0], false); await wait(500);", kit)
+        for i in ids:
+            shown = app.run(
+                """const { SHOW_PANEL } = await import('/src/panels/panel.ts'); window.dispatchEvent(new CustomEvent(SHOW_PANEL, { detail: args[0] })); await wait(150);
+                const e = document.querySelector('.panel-' + args[0]); if (!e || !e.offsetParent) return null; for (let n = 0; n < 60 && e.innerText.trim().length < 3; n++) await wait(150); return e.innerText.trim().length;""",
+                i,
+            )
+            if shown is not None:
+                seen.add(i)
+                if shown < 3:
+                    blank.append((kit, i))
+    check(not blank, f"nothing in {blank}")
+    check(seen == set(ids), f"never shown: {sorted(set(ids) - seen)}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "wugs-real-app"), help="screenshots and the app's log")
+    ap.add_argument("--only", default="", help="steps whose name holds this (the tutorial always opens)")
+    a = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
+    failed = []
+    with tempfile.TemporaryDirectory(prefix="wugs-real-app-", ignore_cleanup_errors=True) as scratch:
+        files = Path(scratch) / "files"
+        files.mkdir()
+        make_files(files)
+        app = App(Path(scratch), Path(a.out))
+        try:
+            print(app.run("return navigator.userAgent;"))
+            for f in STEPS:
+                if a.only not in f.__name__ and f is not STEPS[0]:
+                    continue
+                try:
+                    f(app, files)
+                    toasts, errors = app.said()
+                    check(not errors, f"page errors: {errors}")
+                    print("ok  ", f.__name__.replace("_", " "), flush=True)
+                except Exception as e:
+                    failed.append(f.__name__)
+                    print("FAIL", f.__name__.replace("_", " "), "\n    ", e if isinstance(e, (RuntimeError, AssertionError)) else traceback.format_exc(), flush=True)
+                    try:
+                        print("     toasts and errors:", app.said())
+                    except Exception:
+                        pass
+                app.shot(f"{STEPS.index(f):02}-{f.__name__}")
+        finally:
+            app.close()
+    if failed:
+        sys.exit(f"{len(failed)} failed")
+
+
+if __name__ == "__main__":
+    main()

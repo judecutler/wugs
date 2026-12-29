@@ -31,7 +31,7 @@ import {
 } from "../api";
 import { h } from "../dom";
 import * as playback from "../playback";
-import { getSelection, getState, refreshConflicts, refreshText, reloadTexts, selectSegment, selectText, setMediaSource, showToast, subscribeSelection } from "../store";
+import { getToast, getSelection, getState, refreshConflicts, refreshText, reloadTexts, selectSegment, selectText, setMediaSource, showToast, subscribeSelection, type Toast } from "../store";
 import { tint } from "../assist/logic";
 import { crossedDragThreshold, dragEdge, grabOffset, hitTest, DRAG_PX, type Edge, type Hit } from "./gestures";
 import { laneBounds, snapDragged, snapRange, type Span } from "./snap";
@@ -529,15 +529,21 @@ export class TimelineView {
     const stack = this.history();
     try {
       let done = await splitText({ textId: text.id, atMs, title });
+      let told: Toast | null = null;
       stack?.push({
         label: "split into texts",
-        undo: () => unsplitText({ split: done }),
+        undo: async () => {
+          await unsplitText({ split: done });
+          // Its message offers to open the text that is now gone.
+          if (told !== null && getToast() === told) showToast(null);
+        },
         redo: async () => {
           done = await splitText({ textId: text.id, atMs, title });
         },
       });
       await this.afterEdit();
-      showToast({ tone: "info", lines: [splitDone(done.title, done.sentences), "Undo on the Timeline puts it back until the new text is edited."], action: { label: "Open it", run: () => void selectText(done.newText) } });
+      told = { tone: "info", lines: [splitDone(done.title, done.sentences), "Undo on the Timeline puts it back until the new text is edited."], action: { label: "Open it", run: () => void selectText(done.newText) } };
+      showToast(told);
     } catch (e) {
       showToast({ tone: "error", lines: [errorText(e)] });
     }

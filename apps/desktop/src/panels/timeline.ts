@@ -17,6 +17,7 @@ import { clock } from "../timeline/tracks";
 import { CARD_TYPE, cardDrag, isCardDrag } from "../media/logic";
 import { ICONS, type IconName } from "../timeline/icons";
 import * as playback from "../playback";
+import { menuButton } from "../menu";
 import type { PanelDef, PanelView } from "./panel";
 import { provide } from "../palette/registry";
 import type { Command } from "../palette/logic";
@@ -137,6 +138,10 @@ export const timelinePanel: PanelDef = {
         const n = await splitMoves({ textId: text.id, atMs: where.atMs });
         const now = getState();
         if (now.kind !== "open" || now.text?.id !== text.id) return;
+        if (n > 0 && n === now.text.segments.filter((x) => !x.parent).length) {
+          showToast({ tone: "info", lines: ["Every segment of this text starts after the playhead, so it would be left empty. Move the playhead to where the next text begins."] });
+          return;
+        }
         textAt = where.atMs;
         textNote.textContent = splitNote(textAt, n);
         textName.value = nextTitle(text.title, now.texts.map((t) => t.title));
@@ -165,7 +170,7 @@ export const timelinePanel: PanelDef = {
     const mergeButton = h("button", { textContent: "Merge with next", title: MERGE_TITLE });
     const undoButton = h("button", { textContent: "Undo", title: "Undo (Ctrl+Z)" });
     const redoButton = h("button", { textContent: "Redo", title: "Redo (Ctrl+Shift+Z or Ctrl+Y)" });
-    const editTools = h("span", { className: "tl-edit-tools", title: "Drawn and dragged edges snap to where speech starts and ends; hold Alt to place them freely. [ ] nudge the start, Shift+[ ] the end." }, autoButton, byPicker, roughButton, shiftButton, gapButton, splitButton, mergeButton, textButton, undoButton, redoButton);
+    const editTools = h("span", { className: "tl-edit-tools", title: "Drawn and dragged edges snap to where speech starts and ends; hold Alt to place them freely. [ ] nudge the start, Shift+[ ] the end." }, autoButton, byPicker, gapButton, splitButton, mergeButton, undoButton, redoButton);
     const spectroButton = h("button", { textContent: "Spectrogram", title: "Show the recording's spectrogram under the waveform (0–5000 Hz, darker where louder), made by wugs itself, a minute of view at a time" });
     spectroButton.setAttribute("aria-pressed", "false");
     const bandPicker = h(
@@ -181,7 +186,33 @@ export const timelinePanel: PanelDef = {
     const CLIPS_TITLE = "Save every timed segment of that track as its own sound file, named after its transcription, with a clips.csv list of them (for Praat scripts, stimulus lists, flash cards or sharing)";
     const clipsButton = h("button", { textContent: "Save clips…", title: CLIPS_TITLE });
     const pictureButton = h("button", { textContent: "Save picture…", title: "Save what the Timeline shows (waveform, spectrogram and curves that are on, and the tracks) as a PNG picture for a paper or a handout" });
-    const toolbar = h("div", { className: "tl-toolbar" }, sourcePicker, importButton, editTools, spectroButton, bandPicker, measureButton, clipsButton, pictureButton, perfButton, praat.element);
+    // The tools of a day's work stay in reach; the ones used once a recording
+    // are a click away, so the toolbar leaves the tracks their room.
+    const asItem = (b: HTMLButtonElement) => ({ label: b.textContent ?? "", title: b.title, disabled: b.disabled, run: () => b.click() });
+    const more = menuButton(
+      "More",
+      () => [
+        asItem(textButton),
+        asItem(roughButton),
+        asItem(shiftButton),
+        "separator",
+        asItem(measureButton),
+        asItem(clipsButton),
+        asItem(pictureButton),
+        "separator",
+        { ...asItem(perfButton), checked: view?.showPerf ?? false },
+      ],
+      { className: "tl-more", floating: true, title: "Split into texts, time typed sentences, shift times, measure, save clips or a picture" },
+    );
+    // A tool at work says so where it was started.
+    const slow = [roughButton, measureButton, clipsButton];
+    const sayBusy = () => {
+      const at = slow.find((b) => b.dataset.busy === "1");
+      more.querySelector("button")!.firstChild!.textContent = at?.textContent ?? "More";
+    };
+    const busyWatch = new MutationObserver(sayBusy);
+    for (const b of slow) busyWatch.observe(b, { attributes: true, childList: true, characterData: true, subtree: true });
+    const toolbar = h("div", { className: "tl-toolbar" }, sourcePicker, importButton, editTools, spectroButton, bandPicker, praat.element, more);
 
     const updateEditButtons = () => {
       const stack = view?.history() ?? null;
