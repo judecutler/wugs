@@ -238,7 +238,7 @@ Select a segment first. Then use the toolbar buttons or these keys while the tim
 | **Delete** or **Backspace** | Ask to delete the selected segment. |
 | **Escape** | Clear the selection. |
 | Mouse wheel | Zoom in or out around the pointer. |
-| **Shift** + mouse wheel | Scroll the timeline sideways. |
+| **Shift** + mouse wheel, or two fingers sideways on a trackpad | Scroll the timeline sideways. |
 
 To split, first click the waveform inside the selected segment to put the playhead there.
 

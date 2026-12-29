@@ -943,6 +943,9 @@ export class TimelineView {
         this.scrollLanes(ev.deltaY);
       } else if (ev.shiftKey) {
         this.setVp(pan(this.vp(), ev.deltaY !== 0 ? ev.deltaY : ev.deltaX));
+      } else if (Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
+        // Two fingers sideways on a trackpad, or a wheel tilted: along the recording.
+        this.setVp(pan(this.vp(), ev.deltaX));
       } else {
         this.setVp(zoomAround(this.vp(), x, Math.exp(-ev.deltaY * 0.0022)));
       }
