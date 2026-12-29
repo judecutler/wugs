@@ -1338,6 +1338,14 @@ const LEXICON = [
             { glottocode: "cypr1248", iso: "", name: "Cypriot Turkish", dialect: true, family: "Turkic", macroarea: "Eurasia", language: "Turkish" },
           ]
         : [],
+    corpus_preview: ({ path }) => ({ shape: "jsonLines", name: "kanu_clean", items: 12430, words: 3910000, unread: 2, licence: "", first: ["Nikani ŋai toruma kesi mopa tela. Wiripa nani kesi.", "Tekama liwa senu paki rata.", "Kesi mopa wuno tekal ŋai."], most: 5000 }),
+    corpus_import: async ({ asked }) => {
+      window.__WUGS_CORPUS__ = asked;
+      window.__WUGS_EMIT__("corpus-progress", 240);
+      await new Promise((r) => setTimeout(r, 1500));
+      return { text: null, lines: [`${asked.take} new texts, 9000 sentences. Each keeps where it came from in its details.`] };
+    },
+    corpus_stop: () => null,
     wikipedia_import: ({ wiki, titles, random }) => {
       window.__WUGS_WIKI__ = { wiki, titles, random };
       return { text: null, lines: [`${titles.length + random} new texts from ${wiki}.wikipedia.org, 40 sentences.`] };

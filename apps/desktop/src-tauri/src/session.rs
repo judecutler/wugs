@@ -362,20 +362,13 @@ pub(crate) fn project(session: &mut Session) -> Result<&mut Project, String> {
 pub fn list_texts(session: &mut Session) -> Result<Vec<TextRow>, String> {
     let p = project(session)?;
     let mut rows = Vec::new();
+    // Translations paired with a sentence are not counted again.
+    let counts = p.proj.sentence_counts()?;
     for id in p.proj.entities_of_kind("text")? {
         rows.push(TextRow {
             title: p.proj.field_str(&id, "title")?.unwrap_or_default(),
             kind: p.proj.field_str(&id, "kind")?,
-            // Translations paired with a sentence are not counted again.
-            segments: {
-                let mut n = 0;
-                for seg in p.proj.children_by_ref("text", &id, "segment")? {
-                    if p.proj.field_str(&seg, "parent")?.filter(|v| !v.is_empty()).is_none() {
-                        n += 1;
-                    }
-                }
-                n
-            },
+            segments: counts.get(&id).copied().unwrap_or(0),
             recording: linked_recording(p, &id)?,
             id,
         });

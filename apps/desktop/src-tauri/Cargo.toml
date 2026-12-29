@@ -81,3 +81,7 @@ texting_robots = "0.2"
 url = "2"
 # Pages in older encodings (Windows-1251 …) read as text.
 encoding_rs = "0.8"
+# Ready-made corpora: Leipzig archives (.tar.gz) and JSON Lines, plain, gzip or zstd (ruzstd: pure Rust, MIT).
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+ruzstd = "0.9"

@@ -552,6 +552,23 @@ def main():
                 failures.append(f"From Wikipedia did not ask for the articles typed: {asked}")
             run.page.evaluate("async () => (await import('/src/store.ts')).showToast(null)")
             run.page.locator(".panel-texts button", has_text="From Wikipedia").click()
+            # A ready-made corpus: what the file holds, then a sample of it.
+            run.page.locator(".panel-texts button", has_text="From a ready-made corpus").click()
+            run.page.evaluate("window.__WUGS_PICK__ = '/tmp/kanu_clean.jsonl.gz'")
+            run.page.locator(".corpus-form button", has_text="Choose the file").click()
+            run.page.locator(".corpus-take").fill("300")
+            run.shot("state-texts-corpus", run.page.locator(".panel-texts"))
+            run.page.locator(".corpus-go").click()
+            run.page.locator(".corpus-stop").wait_for()
+            if "240 of 300" not in run.page.locator(".corpus-form [role=status]").inner_text():
+                failures.append("the ready-made corpus showed no progress")
+            run.page.locator(".corpus-stop").wait_for(state="detached")
+            asked = run.page.evaluate("window.__WUGS_CORPUS__") or {}
+            if asked.get("take") != 300 or asked.get("random") is not True or asked.get("path") != "/tmp/kanu_clean.jsonl.gz":
+                failures.append(f"the ready-made corpus asked for something else: {asked}")
+            run.page.evaluate("window.__WUGS_PICK__ = null")
+            run.page.evaluate("async () => (await import('/src/store.ts')).showToast(null)")
+            run.page.locator(".panel-texts button", has_text="From a ready-made corpus").click()
             # Pairing the text with another that translates it.
             run.page.locator(".panel-texts button", has_text="Pair with a translation").click()
             run.page.locator(".panel-texts .align-form button", has_text="Pair the sentences").click()

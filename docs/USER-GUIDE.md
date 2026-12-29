@@ -1084,7 +1084,22 @@ For a language with a Wikipedia of its own, its articles are a written corpus to
 
 wugs reads each article as plain text from Wikipedia over the internet and brings it in as a text, cut into sentences like a plain-text file. Each text keeps its address, the licence (CC BY-SA 4.0), "Wikipedia contributors" as the author, the publisher and the day it was read as its details. The corpus therefore records where each text came from, and you can pick the encyclopedia texts by their genre in the corpus tools. Credit the Wikipedia contributors when you publish anything from them. An article already here is not added again, and titles the Wikipedia does not have are named in the message.
 
-For a larger ready-made corpus, the Leipzig Corpora Collection (corpora.uni-leipzig.de) offers news, web and Wikipedia sentences for hundreds of languages, from 10,000 to a million sentences each. Download a corpus, unpack it, and import its `…-sentences.txt` with **Import a file…**. Tatoeba's sentence exports for a language import the same way.
+### Bring in a ready-made corpus
+
+For many languages someone has already collected and cleaned text from the web. Bringing it in takes minutes, so look for one before you gather your own:
+
+- The **Leipzig Corpora Collection** (wortschatz.uni-leipzig.de/en/download) has news, web and Wikipedia sentences for hundreds of languages, from 10,000 to a million sentences each. Its files end in `.tar.gz`; there is no need to unpack them.
+- **MADLAD-400**, **HPLT** and **OSCAR** hold whole web pages for hundreds of languages, sorted by language. Their files are JSON Lines: `.jsonl`, `.jsonl.gz` or `.jsonl.zst`. A Parquet file (`.parquet`) cannot be read.
+
+1. Download the file in your browser. The site shows you its terms.
+2. In the Texts panel, click **From a ready-made corpus…**, then **Choose the file…**. wugs says how much it holds and shows the start of the first few entries, so you can check that it really is your language. For small languages, web corpora often hold other languages too.
+3. Choose how much to bring in. Start with a sample; **Pick them at random** spreads it over the whole file.
+4. Check the licence, or type it. With none, the texts are marked restricted, so an export says so.
+5. Click **Bring it in**. You can keep working. **Stop** keeps what has come in, and the same import again adds only the rest.
+
+A document becomes a text, with its address, date and licence as details. Leipzig sentences are in random order, so they come in as texts of 500 sentences, each sentence keeping its own address (you see it in the **Spreadsheet** export). Count words and look for examples in them, but do not study how one sentence follows another. One import takes at most 5,000 documents or a million sentences.
+
+Tatoeba's sentence exports for a language, and an unpacked `…-sentences.txt`, also come in with **Import a file…**, as one text.
 
 ### Gather texts from web sites
 

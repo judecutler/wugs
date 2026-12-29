@@ -294,6 +294,12 @@ impl Project {
         Ok(stats)
     }
 
+    /// What was just appended is applied too, so the next open need not
+    /// read it again. Called inside the savepoint that applied it.
+    fn note_logged(&self, grown: &[wugs_oplog::Grown]) -> Result<(), String> {
+        grown.iter().try_for_each(|g| self.proj.extend_log_end(&g.file, g.from, g.to))
+    }
+
     /// Ops the log held that the cache lacked when this project opened,
     /// applied then (`catch_up`). 0 after a clean close or a rebuild.
     pub fn caught_up(&self) -> usize {
@@ -470,9 +476,10 @@ impl Project {
                 .join("; ");
             return Ok(TxnOutcome::Held(reason));
         }
-        if let Err(e) = self.log.append_all(txn_ops) {
+        let logged = self.log.append_all(txn_ops).map_err(|e| e.to_string()).and_then(|g| self.note_logged(&g));
+        if let Err(e) = logged {
             self.proj.rollback_to("ingest_txn")?;
-            return Err(e.to_string());
+            return Err(e);
         }
         self.proj.release("ingest_txn")?;
         for op in txn_ops {
@@ -1039,9 +1046,10 @@ impl<'a> Txn<'a> {
         let findings = run_all(&project.validators, &project.proj, &ops)?;
         // Same ordering rule as ingest: log first, then release, so the
         // projection never holds state the log lacks.
-        if let Err(e) = project.log.append_all(&ops) {
+        let logged = project.log.append_all(&ops).map_err(|e| e.to_string()).and_then(|g| project.note_logged(&g));
+        if let Err(e) = logged {
             project.proj.rollback_to("local_txn")?;
-            return Err(e.to_string());
+            return Err(e);
         }
         project.proj.release("local_txn")?;
         // A local edit may be exactly the fix a held txn was waiting for
@@ -1998,6 +2006,30 @@ mod tests {
 
         let p = Project::open(&root, "prs_Alice").unwrap();
         assert_eq!(p.caught_up(), 0, "a clean reopen catches up nothing");
+        drop(p);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_commit_records_what_it_logged_but_never_past_something_unread() {
+        let (root, mut p) = temp_project("prs_Alice");
+        let txt = p.create_text("Story").unwrap();
+        p.add_segment(&txt, "tir_utt", 0, Some(0.0), Some(900.0), "first").unwrap();
+        let ends = p.proj.log_ends().unwrap();
+        assert!(!ends.is_empty());
+        for (file, end) in &ends {
+            assert_eq!(fs::metadata(p.log.log_root().join(file)).unwrap().len(), *end, "{file} is read to its end");
+        }
+        // Ops the cache never saw, then a commit to the same file after them.
+        let mut t = p.intent("set-title");
+        t.set("text", &txt, &txt, "title", Value::str("Story, retold")).unwrap();
+        crash_after_append(t);
+        p.add_segment(&txt, "tir_utt", 1, Some(1000.0), Some(1900.0), "second").unwrap();
+        assert_eq!(p.proj.log_ends().unwrap(), ends, "the end stays before what was never applied");
+        drop(p);
+        let p = Project::open(&root, "prs_Alice").unwrap();
+        assert_eq!(p.caught_up(), 1);
+        assert_eq!(p.proj.field_str(&txt, "title").unwrap().unwrap(), "Story, retold");
         drop(p);
         fs::remove_dir_all(&root).ok();
     }
