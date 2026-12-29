@@ -238,7 +238,10 @@ impl Validator for TierOverlap {
         let mut findings = Vec::new();
         let mut segments = BTreeSet::new();
         for op in txn {
-            if op.entity == "segment" {
+            // Only what places a segment in time: a transcription, a list of
+            // words or a note on it moves nothing, and reading the whole text
+            // for each would make a long one slow to work on.
+            if op.entity == "segment" && matches!(op.field.as_deref(), None | Some("start" | "end" | "tier" | "text")) {
                 segments.insert(op.target.clone());
             }
         }
@@ -639,6 +642,10 @@ mod tests {
         assert!(f[0].message.contains(&long.target));
         assert_eq!(TierOverlap.check(&fx.p, &[long]).unwrap().len(), 3, "every short one and the late one");
         assert!(TierOverlap.check(&fx.p, &[after]).unwrap().is_empty(), "touching is not overlapping");
+        let mut typed = late.clone();
+        typed.verb = "text-edit".into();
+        typed.field = Some("content".into());
+        assert!(TierOverlap.check(&fx.p, &[typed]).unwrap().is_empty(), "typing in an overlapping segment moves nothing");
     }
 
     #[test]

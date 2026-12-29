@@ -14,20 +14,13 @@ use crate::session::{project, Session};
 const SUGGESTIONS_PER_WORD: usize = 3;
 
 thread_local! {
-    /// The project's known morphs (`Project::morph_inventory`), kept while
-    /// nothing has been written: keyed by project folder and newest op.
-    static INVENTORY: std::cell::RefCell<Option<(std::path::PathBuf, Option<String>, std::rc::Rc<wugs_core::parse::Inventory>)>> = const { std::cell::RefCell::new(None) };
+    /// The project's known morphs (`Project::morph_inventory`).
+    static INVENTORY: crate::kept::Slot<wugs_core::parse::Inventory> = const { std::cell::RefCell::new(None) };
 }
 
-/// The known-morph inventory for guesses, built once per change to the project.
+/// The known-morph inventory for guesses (`kept`: in a large project it may lag a few seconds behind).
 pub(crate) fn inventory(p: &Project) -> Result<std::rc::Rc<wugs_core::parse::Inventory>, String> {
-    let newest = p.proj.max_hlc()?;
-    if let Some(inv) = INVENTORY.with(|c| c.borrow().as_ref().filter(|(root, hlc, _)| *root == p.root && *hlc == newest).map(|(_, _, inv)| inv.clone())) {
-        return Ok(inv);
-    }
-    let inv = std::rc::Rc::new(p.morph_inventory()?);
-    INVENTORY.with(|c| *c.borrow_mut() = Some((p.root.clone(), newest, inv.clone())));
-    Ok(inv)
+    crate::kept::kept(&INVENTORY, p, || p.morph_inventory())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

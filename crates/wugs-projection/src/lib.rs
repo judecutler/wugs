@@ -1972,6 +1972,14 @@ impl Projection {
         }
     }
 
+    /// A number that changes with every op applied: for telling whether
+    /// anything was written since, without reading every op as `max_hlc` does.
+    pub fn last_write(&self) -> Result<i64, String> {
+        let mut s = self.db.prepare("SELECT IFNULL(MAX(rowid), 0) FROM ops_applied")?;
+        s.step()?;
+        Ok(s.col_i64(0))
+    }
+
     pub fn count(&self, table: &str) -> Result<i64, String> {
         // internal use only; table names are compile-time constants at call sites
         let mut s = self.db.prepare(&format!("SELECT COUNT(*) FROM {table}"))?;

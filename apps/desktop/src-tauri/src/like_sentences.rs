@@ -40,15 +40,14 @@ struct Index {
 }
 
 thread_local! {
-    /// Kept while nothing has been written: keyed by project folder and newest op.
-    static INDEX: std::cell::RefCell<Option<(std::path::PathBuf, Option<String>, Rc<Index>)>> = const { std::cell::RefCell::new(None) };
+    static INDEX: crate::kept::Slot<Index> = const { std::cell::RefCell::new(None) };
 }
 
 fn index(p: &wugs_core::Project) -> Result<Rc<Index>, String> {
-    let newest = p.proj.max_hlc()?;
-    if let Some(ix) = INDEX.with(|c| c.borrow().as_ref().filter(|(root, hlc, _)| *root == p.root && *hlc == newest).map(|(_, _, ix)| ix.clone())) {
-        return Ok(ix);
-    }
+    crate::kept::kept(&INDEX, p, || build(p))
+}
+
+fn build(p: &wugs_core::Project) -> Result<Index, String> {
     let mut ids: HashMap<String, u32> = HashMap::new();
     let mut spelling: Vec<String> = Vec::new();
     let mut segs = Vec::new();
@@ -85,9 +84,7 @@ fn index(p: &wugs_core::Project) -> Result<Rc<Index>, String> {
         s.norm = s.words.iter().map(|&w| idf[w as usize].powi(2)).sum::<f64>().sqrt();
     }
     let at = segs.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
-    let ix = Rc::new(Index { segs, at, postings, idf, spelling });
-    INDEX.with(|c| *c.borrow_mut() = Some((p.root.clone(), newest, ix.clone())));
-    Ok(ix)
+    Ok(Index { segs, at, postings, idf, spelling })
 }
 
 /// A sentence like the one asked about.
@@ -138,6 +135,10 @@ pub fn like(session: &mut Session, segment: &str) -> Result<Vec<Like>, String> {
     let mut out = Vec::new();
     for (o, score) in scored.into_iter().take(MAX_LIKE * 3) {
         let s = &ix.segs[o as usize];
+        // Deleted since the index was built.
+        if p.proj.is_tombstoned(&s.id)? || p.proj.is_tombstoned(&s.text)? {
+            continue;
+        }
         let content = p.proj.field_str(&s.id, "content")?.unwrap_or_default();
         let translation = crate::interchange::translations_of(p, &s.id)?.into_iter().next().map(|(_, t)| t);
         let mut shared: Vec<u32> = s.words.iter().copied().filter(|w| ix.idf[*w as usize] > 0.0 && mine.words.binary_search(w).is_ok()).collect();

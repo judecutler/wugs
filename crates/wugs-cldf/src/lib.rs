@@ -260,9 +260,14 @@ pub fn export(p: &Project, o: &Options) -> Result<Dataset, String> {
         };
         let segs = p.proj.ordered_children("text", &text, "segment")?;
         let mut translations: Vec<(String, Option<f64>, Option<f64>, String, String)> = Vec::new();
+        // The first translation of each sentence that has one, by the sentence.
+        let mut by_parent: BTreeMap<String, usize> = BTreeMap::new();
         for s in &segs {
             let tier = text_of(p, s, "tier")?;
             if o.translation_tiers.contains(&tier) && !p.proj.is_tombstoned(s)? {
+                if let Some(parent) = p.proj.field_str(s, "parent")? {
+                    by_parent.entry(parent).or_insert(translations.len());
+                }
                 translations.push((s.clone(), p.proj.field_num(s, "start")?, p.proj.field_num(s, "end")?, tier, text_of(p, s, "content")?));
             }
         }
@@ -277,7 +282,7 @@ pub fn export(p: &Project, o: &Options) -> Result<Dataset, String> {
             }
             let (start, end) = (p.proj.field_num(seg, "start")?, p.proj.field_num(seg, "end")?);
             // The translation that names this sentence, else the timed one overlapping it most.
-            let paired = translations.iter().find(|t| p.proj.field_str(&t.0, "parent").ok().flatten().as_deref() == Some(seg.as_str()));
+            let paired = by_parent.get(seg).map(|&i| &translations[i]);
             let timed = || {
                 let (Some(a), Some(b)) = (start, end) else { return None };
                 translations
