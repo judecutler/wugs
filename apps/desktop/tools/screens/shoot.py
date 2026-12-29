@@ -564,7 +564,7 @@ def main():
                 failures.append("the ready-made corpus showed no progress")
             run.page.locator(".corpus-stop").wait_for(state="detached")
             asked = run.page.evaluate("window.__WUGS_CORPUS__") or {}
-            if asked.get("take") != 300 or asked.get("random") is not True or asked.get("path") != "/tmp/kanu_clean.jsonl.gz":
+            if asked.get("take") != 300 or asked.get("random") is not True or asked.get("oursOnly") is not True or asked.get("path") != "/tmp/kanu_clean.jsonl.gz":
                 failures.append(f"the ready-made corpus asked for something else: {asked}")
             run.page.evaluate("window.__WUGS_PICK__ = null")
             run.page.evaluate("async () => (await import('/src/store.ts')).showToast(null)")

@@ -785,7 +785,7 @@ export const deletedTexts = () => invoke<{ id: string; title: string; segments: 
 export const wikipediaImport = (args: { wiki: string; titles: string[]; random: number; date: string }) => invoke<{ text: string | null; lines: string[] }>("wikipedia_import", args);
 /** A ready-made corpus in a downloaded file (src-tauri/src/corpora.rs). */
 export const corpusPreview = (args: { path: string }) => invoke<import("./texts/corpora").CorpusPreview>("corpus_preview", args);
-export const corpusImport = (args: { asked: { path: string; take: number; random: boolean; licence: string; date: string } }) => invoke<{ text: string | null; lines: string[] }>("corpus_import", args);
+export const corpusImport = (args: { asked: { path: string; take: number; random: boolean; licence: string; oursOnly: boolean; date: string } }) => invoke<{ text: string | null; lines: string[] }>("corpus_import", args);
 export const corpusStop = () => invoke<void>("corpus_stop");
 export const onCorpusProgress = (f: (at: number) => void): Promise<UnlistenFn> => listen<number>("corpus-progress", (ev) => f(ev.payload));
 /** Bring in a CSV or TSV of document metadata, one row per text. */

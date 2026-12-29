@@ -1092,7 +1092,7 @@ For many languages someone has already collected and cleaned text from the web. 
 - **MADLAD-400**, **HPLT** and **OSCAR** hold whole web pages for hundreds of languages, sorted by language. Their files are JSON Lines: `.jsonl`, `.jsonl.gz` or `.jsonl.zst`. A Parquet file (`.parquet`) cannot be read.
 
 1. Download the file in your browser. The site shows you its terms.
-2. In the Texts panel, click **From a ready-made corpus…**, then **Choose the file…**. wugs says how much it holds and shows the start of the first few entries, so you can check that it really is your language. For small languages, web corpora often hold other languages too.
+2. In the Texts panel, click **From a ready-made corpus…**, then **Choose the file…**. wugs says how much it holds and shows the start of the first few entries, so you can check that it really is your language. For small languages, web corpora often hold other languages too. When your project already has a few pages of text, wugs compares the first 1,000 documents with it and says how many read like your texts. **Leave out what reads like another language** then skips the others, and foreign paragraphs inside the rest. The check goes by spelling, so do not use it when your texts are in IPA and the corpus is not, and expect it to let a close relative through.
 3. Choose how much to bring in. Start with a sample; **Pick them at random** spreads it over the whole file.
 4. Check the licence, or type it. With none, the texts are marked restricted, so an export says so.
 5. Click **Bring it in**. You can keep working. **Stop** keeps what has come in, and the same import again adds only the rest.
