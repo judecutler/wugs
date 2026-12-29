@@ -86,6 +86,7 @@ pub mod parallel;
 pub mod facsimile;
 pub mod stylometry;
 pub mod subtitles;
+pub mod table_return;
 pub mod table_text;
 pub mod listen;
 pub mod praat;

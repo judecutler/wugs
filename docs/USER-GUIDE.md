@@ -1090,6 +1090,15 @@ When you export from FLEx again and import the file here, it goes back into the 
 
 What you already have here never changes. When the file says something else, the message names the first such phrase or entry, so you can compare the two and settle it by hand. What you deleted here stays deleted.
 
+### Fill in or correct a text in Excel and bring it back
+
+Export the text as **Spreadsheet**, open it in Excel, LibreOffice or Google Sheets, and work on it there: fill in translations, correct sentences, add a column for comments. Then import the file (`.csv` or `.xlsx`). It goes back into the same text, and the message says how many sentences, translations and other cells it brought up to date.
+
+- Leave the last column, `wugs id`, as it is. It says which sentence each row is and how it read when it left. You can sort the rows, or delete the ones you do not need.
+- A sentence changed both here and in the table stays as it is here, and the message names the first one.
+- A new row (with an empty `wugs id`) is added at the end of the text.
+- An emptied cell or a deleted row removes nothing here. Changes to the morphemes, glosses and times columns are not read.
+
 ### Glossing kept in ELAN tiers
 
 When the file keeps its glossing in tiers of its own (a tier of words under the sentences, often a tier of morphs under the words and a tier of glosses on the morphs or the words, as Toolbox, FLEx and many ELAN templates lay them out), the message offers **Read as glossing**. wugs then makes those words and morphs the text's glossing, so they show in the Gloss panel, the Interlinear tab and the corpus tools, and takes the tiers away. A part-of-speech tier or a second gloss tier on the words or morphs is kept on each word or morph. An ELAN export writes the glossing back as tiers of its own (`utterance words`, `utterance morphs`, `utterance glosses`), with each kept tier under its words or morphs again by its own name. Words timed in their own tier (Time_Subdivision) keep their order but not their times, so leave the tiers as they are if you need those times on the Timeline. **Find an action** → **Read glossing from the text's ELAN tiers** offers the same for the text on screen. Importing the file again brings nothing back.

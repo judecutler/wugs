@@ -47,6 +47,11 @@ pub fn tier_role(project: &Project, tier: &str) -> Result<Option<String>, String
 /// A sentence's translations with their tracks' languages: the ones paired
 /// with it, else the timed one overlapping it most.
 pub fn translations_of(project: &Project, segment: &str) -> Result<Vec<(Option<String>, String)>, String> {
+    Ok(translation_segments(project, segment)?.into_iter().map(|(_, lang, content)| (lang, content)).collect())
+}
+
+/// The same with each translation's own segment: `(segment, language, content)`.
+pub fn translation_segments(project: &Project, segment: &str) -> Result<Vec<(String, Option<String>, String)>, String> {
     let p = &project.proj;
     let mut out = Vec::new();
     for child in p.children_by_ref("parent", segment, "segment")? {
@@ -59,7 +64,7 @@ pub fn translations_of(project: &Project, segment: &str) -> Result<Vec<(Option<S
         }
         let content = p.field_str(&child, "content")?.unwrap_or_default();
         if !content.trim().is_empty() {
-            out.push((p.field_text(&tier, "language")?, content));
+            out.push((child, p.field_text(&tier, "language")?, content));
         }
     }
     if !out.is_empty() {
@@ -70,7 +75,7 @@ pub fn translations_of(project: &Project, segment: &str) -> Result<Vec<(Option<S
     // and the tutorial's), as CLDF's examples pair them.
     let (Some(start), Some(end)) = (p.field_num(segment, "start")?, p.field_num(segment, "end")?) else { return Ok(out) };
     let Some(text) = p.field_str(segment, "text")? else { return Ok(out) };
-    let mut best: Option<(f64, String, String)> = None;
+    let mut best: Option<(f64, String, String, String)> = None;
     for other in p.ordered_children("text", &text, "segment")? {
         if other == segment || p.is_tombstoned(&other)? || p.field_str(&other, "parent")?.is_some() {
             continue;
@@ -82,12 +87,12 @@ pub fn translations_of(project: &Project, segment: &str) -> Result<Vec<(Option<S
         let (Some(a), Some(b)) = (p.field_num(&other, "start")?, p.field_num(&other, "end")?) else { continue };
         let overlap = end.min(b) - start.max(a);
         let content = p.field_str(&other, "content")?.unwrap_or_default();
-        if overlap > 0.0 && !content.trim().is_empty() && best.as_ref().is_none_or(|(o, _, _)| overlap > *o) {
-            best = Some((overlap, tier, content));
+        if overlap > 0.0 && !content.trim().is_empty() && best.as_ref().is_none_or(|(o, ..)| overlap > *o) {
+            best = Some((overlap, other, tier, content));
         }
     }
-    if let Some((_, tier, content)) = best {
-        out.push((p.field_text(&tier, "language")?, content));
+    if let Some((_, id, tier, content)) = best {
+        out.push((id, p.field_text(&tier, "language")?, content));
     }
     Ok(out)
 }

@@ -711,6 +711,10 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
             if input.contains('\0') {
                 return Err(format!("{file_name} is not valid UTF-8 or UTF-16 text; it may be damaged, so nothing was imported"));
             }
+            if let Some(r) = crate::table_return::bring_back(p, input, tabs).map_err(|e| format!("{file_name}: {e}"))? {
+                lines.extend(crate::table_return::lines(&r));
+                return Ok(Imported { format: format.name().into(), text: Some(r.text), lexicon: false, lines, recording: None });
+            }
             let table = crate::table_text::parse(input, tabs).map_err(|e| format!("{file_name}: {e}"))?;
             if table.documents.is_empty() {
                 return Err(format!("{file_name} has no text in its «{}» column; nothing was imported", table.text_column));
@@ -2069,7 +2073,10 @@ mod tests {
         let e = export_text(&mut s, &text, Format::Table { tabs: false }, &out).unwrap();
         assert!(e.path.ends_with("stories.csv"), "{}", e.path);
         let written = fs::read_to_string(&e.path).unwrap();
-        assert_eq!(written, "\u{feff}sentence,translation,speaker\nnikani ŋai,\"I count one, then\",Ana\nkesi toru,Two dogs,Ben\n");
+        // The last column brings the file back to this text.
+        let bare = |t: &str| t.lines().map(|l| l.rsplit_once(',').unwrap().0.to_string() + "\n").collect::<String>();
+        assert!(written.lines().next().unwrap().ends_with(",wugs id"), "{written}");
+        assert_eq!(bare(&written), "\u{feff}sentence,translation,speaker\nnikani ŋai,\"I count one, then\",Ana\nkesi toru,Two dogs,Ben\n");
         // A glossed sentence gains its morphemes and glosses.
         let p = session::project(&mut s).unwrap();
         let seg = p.proj.ordered_children("text", &text, "segment").unwrap().into_iter().find(|x| p.proj.field_str(x, "content").unwrap().as_deref() == Some("nikani ŋai")).unwrap();
@@ -2078,7 +2085,11 @@ mod tests {
         p.apply_analysis(&text, &toks[0], &[spec("ni", "prefix", "1SG"), spec("kani", "root", "count")]).unwrap();
         let again = export_text(&mut s, &text, Format::Table { tabs: false }, &out).unwrap();
         let written = fs::read_to_string(&again.path).unwrap();
-        assert!(written.starts_with("\u{feff}sentence,translation,morphemes,glosses,speaker\nnikani ŋai,\"I count one, then\",ni-kani ŋai,1SG-count ?,Ana\nkesi toru,Two dogs,,,Ben\n"), "{written}");
+        assert!(bare(&written).starts_with("\u{feff}sentence,translation,morphemes,glosses,speaker\nnikani ŋai,\"I count one, then\",ni-kani ŋai,1SG-count ?,Ana\nkesi toru,Two dogs,,,Ben\n"), "{written}");
+        fs::write(&again.path, written.replace("Two dogs", "Two big dogs")).unwrap();
+        let back = import_file(&mut s, &again.path).unwrap();
+        assert_eq!(back.text.as_deref(), Some(text.as_str()), "no second text");
+        assert!(back.lines[0].contains("1 translation brought up to date"), "{:?}", back.lines);
         drop(s);
         fs::remove_dir_all(dir).ok();
     }

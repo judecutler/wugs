@@ -5,6 +5,7 @@ features a mocked backend cannot vouch for. See README.md.
 """
 
 import argparse
+import csv
 import gzip
 import io
 import json
@@ -164,6 +165,20 @@ def a_text_glossed_in_flex_comes_back_glossed(app, files):
     was = app.run(f"return {count};")
     lines, now = app.run(f"const r = await api.importFile({{ path: args[0] }}); await store.refreshAll(); return [r.lines, {count}];", lift)
     check(now == [was[0], was[1] + 1], f"{was} became {now}: {lines}")
+
+
+@step
+def a_spreadsheet_filled_in_comes_back(app, files):
+    path, before = app.run("const T = store.getState().texts.find((t) => t.title.startsWith('Counting')); const e = await api.exportText({ textId: T.id, format: 'table', folder: args[0] }); return [e.path, (await api.getText({ textId: T.id })).segments.length];", str(files))
+    sheet = Path(path)
+    with sheet.open(encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.reader(f))
+    check(rows[0][-1] == "wugs id" and len(rows) > 2, rows)
+    rows[1][1] = "corrected in a spreadsheet"
+    with sheet.open("w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerows(rows)
+    lines, says = app.run("const r = await api.importFile({ path: args[0] }); await store.refreshAll(); return [r.lines, (await api.getText({ textId: r.text })).segments.map((s) => s.content)];", path)
+    check(len(says) == before and "corrected in a spreadsheet" in says, [lines, says])
 
 
 @step
