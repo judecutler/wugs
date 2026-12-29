@@ -179,6 +179,48 @@ pub struct TextDetail {
     pub title: String,
     pub tiers: Vec<TierRow>,
     pub segments: Vec<SegmentRow>,
+    /// The part of its recording it is about; none for all of it.
+    pub span: Option<SpanView>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpanView {
+    pub start: f64,
+    pub end: Option<f64>,
+}
+
+/// A recording split into two texts, as its undo needs it back.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitView {
+    pub text: String,
+    pub new_text: String,
+    pub title: String,
+    /// The segments that went, without the translations that went with them.
+    pub sentences: usize,
+    pub moved: Vec<(String, String)>,
+    pub before: Option<SpanView>,
+    pub ops: i64,
+}
+
+/// Make the part of a text after `at_ms` a text of its own.
+pub fn split_text(session: &mut Session, text: &str, at_ms: f64, title: &str) -> Result<SplitView, String> {
+    let p = project(session)?;
+    let sentences = p.split_moves(text, at_ms)?;
+    let s = p.split_text(text, at_ms, title)?;
+    let title = p.proj.field_str(&s.new_text, "title")?.unwrap_or_default();
+    Ok(SplitView { text: s.text, new_text: s.new_text, title, sentences, moved: s.moved, before: s.before.map(|b| SpanView { start: b.start, end: b.end }), ops: s.ops })
+}
+
+pub fn unsplit_text(session: &mut Session, v: SplitView) -> Result<(), String> {
+    use wugs_core::split::{Span, Split};
+    project(session)?.unsplit_text(&Split { text: v.text, new_text: v.new_text, moved: v.moved, before: v.before.map(|b| Span { start: b.start, end: b.end }), ops: v.ops })
+}
+
+/// Stretches of speech inside the text's own part of its recording.
+pub fn own_spans(session: &mut Session, text: &str, spans: &[(f64, f64)]) -> Result<Vec<(f64, f64)>, String> {
+    let Some(own) = project(session)?.text_span(text)? else { return Ok(spans.to_vec()) };
+    Ok(spans.iter().map(|&(a, b)| (a.max(own.start), b.min(own.end.unwrap_or(f64::INFINITY)))).filter(|(a, b)| b > a).collect())
 }
 
 #[derive(Debug, Serialize)]
@@ -441,6 +483,7 @@ pub fn get_text(session: &mut Session, text_id: &str) -> Result<TextDetail, Stri
         title: p.proj.field_str(text_id, "title")?.unwrap_or_default(),
         tiers,
         segments,
+        span: p.text_span(text_id)?.map(|s| SpanView { start: s.start, end: s.end }),
     })
 }
 

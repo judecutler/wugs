@@ -443,6 +443,31 @@ def main():
                 run.shot("state-pitch-readout", run.page.locator(".panel-timeline"))
                 run.page.locator(".panel-timeline .praat-bar button", has_text="Pitch").click()
 
+            # The rest of a recording made a text of its own, and put back.
+            run.front("timeline", "Timeline")
+            tl = run.page.locator(".panel-timeline")
+            # The harness has no audio to seek in, so the playhead is put there by hand.
+            run.page.evaluate(
+                """() => {
+                  const own = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+                  window.__restoreTime = () => Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', own);
+                  let at = 4.3;
+                  Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, get: () => at, set: (v) => (at = v) });
+                }"""
+            )
+            tl.locator("button", has_text="Split into texts…").click()
+            tl.locator(".tl-split-text input").wait_for()
+            run.shot("state-split-text", tl)
+            tl.locator(".tl-split-text button", has_text="Split").click()
+            run.page.locator(".toast", has_text="Made «Counting to ten (part 2)»").wait_for()
+            run.page.wait_for_timeout(400)
+            run.shot("state-split-text-done", tl)
+            tl.locator("button", has_text="Undo").click()
+            run.page.wait_for_timeout(400)
+            if run.page.evaluate("async () => (await import('/src/store.ts')).getState().text.span ?? null") is not None:
+                failures.append("Timeline: undoing a split into texts left the text's own part set")
+            run.page.evaluate("() => window.__restoreTime()")
+            tl.locator("button", has_text="Fit").click()
             # A text renamed; one chosen, deleted and brought back by Undo.
             run.front("texts", "Texts")
             tx = run.page.locator(".panel-texts .texts-box")

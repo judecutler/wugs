@@ -25,12 +25,15 @@ Lock, hide and mute are how one person looks at one text on one computer, the wa
 
 ## Split the recording into texts
 
-A long session recording (several stories, or an interview with breaks) is one recording and should become several texts. The editors' answer is a blade on the clip; the wugs answer is **Split recording here** at the playhead, which turns the part of the text after the playhead into a new text. This changes data, so it is built after the view work, as its own step:
+A long session recording (several stories, or an interview with breaks) is one recording and should become several texts. The editors' answer is a blade on the clip; the wugs answer is **Split into texts…** at the playhead, which makes the part of the text after the playhead a new text. *Built 2026-12-30 (`wugs-core/src/split.rs`):*
 
-- The recording is never cut or copied. Each text points at the same recording and remembers its own span of it (`media-span`: start and end in ms on the text's media link). Times stay recording times, so segments, Praat handoffs and corrections clips need no shifting.
-- The new text gets the same tiers (names and roles) and the segments that start at or after the playhead move to it by a resolving write of their `tier`, so their ids, transcriptions, words and glosses stay with them. A segment that crosses the playhead stays with the first text.
-- One txn, undoable like other timeline edits (it is the timeline's own edit).
-- Exports (ELAN, TextGrid) and seals of a span text use its span; the DATA-MODEL change is written before the code.
+- The recording is never cut or copied. Each text points at the same recording and remembers its own part of it (`span` on the text, DATA-MODEL §3). Times stay recording times, so segments, Praat handoffs and clips need no shifting.
+- The segments that start at or after the playhead go to the new text with their translations, words, glosses, notes, topics and unchecked machine marks. A segment that crosses the playhead stays, and so does an untimed one.
+- They are written again under new ids in the new text's scope, and the old ones are deleted. *This replaces the first idea, moving them by one write each:* a text is the unit of sharing, and a segment whose text says B while its history lives in A's scope would be missing for whoever has only B.
+- The new text gets the same details and sharing level. Lexicon examples taken from a sentence follow it.
+- Undo puts it back until the new text is edited. A part with an open conflict is not split off until the conflict is settled.
+- The Timeline opens a text on its own part and veils the rest; Fit, Auto-segment, Time typed sentences and Next gap keep to it. Progress counts each text's part.
+- Exports and seals of such a text still carry the whole recording.
 
 ## Media bin
 

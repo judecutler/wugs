@@ -775,6 +775,21 @@ const LEXICON = [
         ? { durationMs: 20000, sampleRate: 16000, channels: 1, peakDb: -0.0, rmsDb: -21.4, floorDb: -33.0, speechDb: -15.2, clips: 4, clipTimesMs: [7420, 7480, 9010, 12300] }
         : { durationMs: 20000, sampleRate: 16000, channels: 1, peakDb: -4.1, rmsDb: -26.0, floorDb: -61.5, speechDb: -18.3, clips: 0, clipTimesMs: [] },
     list_texts: () => [...texts],
+    split_moves: ({ atMs }) => countingText.segments.filter((s) => s.tier === "tier-utt" && s.startMs >= atMs).length,
+    split_text: ({ textId, atMs, title }) => {
+      const moved = countingText.segments.filter((s) => s.startMs >= atMs);
+      window.__WUGS_SPLIT__ = moved;
+      countingText.segments = countingText.segments.filter((s) => s.startMs < atMs);
+      countingText.span = { start: 0, end: atMs };
+      texts.push({ id: "t-part", title, kind: null, segments: moved.length, recording: "src-count" });
+      return { text: textId, newText: "t-part", title, sentences: moved.filter((s) => s.tier === "tier-utt").length, moved: [], before: null, ops: 3 };
+    },
+    unsplit_text: () => {
+      countingText.segments = [...countingText.segments, ...window.__WUGS_SPLIT__];
+      countingText.span = null;
+      texts.splice(texts.findIndex((t) => t.id === "t-part"), 1);
+      return null;
+    },
     rename_text: ({ textId, title }) => ((texts.find((t) => t.id === textId).title = title), null),
     delete_texts: ({ textIds }) => {
       for (const id of textIds) goneTexts.unshift(...texts.splice(texts.findIndex((t) => t.id === id), 1));

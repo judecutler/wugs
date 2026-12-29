@@ -238,6 +238,18 @@ Select a segment first. Then use the toolbar buttons or these keys while the tim
 
 To split, first click the waveform inside the selected segment to put the playhead there.
 
+### Split one recording into several texts
+
+Did one recording catch two stories, or a word list and then a conversation? Make each one its own text.
+
+1. Put the playhead where the next text begins.
+2. Press **Split into texts…**. wugs says how many segments go to the new text.
+3. Give the new text a title and press **Split**.
+
+The recording is not cut or copied: both texts use it, each for its own part. The segments that start after the playhead go to the new text with their translations, words, glosses and notes. A segment the playhead stands in stays with the first text, so split that segment first if you need to. The new text keeps the details, such as the place and the speakers, and the sharing level.
+
+Each text opens on its own part of the recording, and the other part is faded. **Fit** shows the text's part; press it again for the whole recording. **Auto-segment** and **Next gap** keep to the text's part. **Undo** puts the split back, until you edit the new text.
+
 ### Undo a timeline edit
 
 Click **Undo** or **Redo** in the Timeline toolbar. You can also press **Ctrl+Z** to undo, and **Ctrl+Shift+Z** or **Ctrl+Y** to redo, while the timeline has focus. On a Mac, use **Cmd** in place of **Ctrl**.

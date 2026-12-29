@@ -60,6 +60,8 @@ export type TextDetail = {
   title: string;
   tiers: TierRow[];
   segments: SegmentRow[];
+  /** The part of its recording it is about; null for all of it. */
+  span?: import("./timeline/split-text").Span | null;
 };
 
 export type EditResult = {
@@ -762,6 +764,11 @@ export const webStop = () => invoke<void>("web_stop");
 export const webClear = () => invoke<import("./gather/logic").Job>("web_clear");
 export const webReview = () => invoke<import("./gather/logic").Review>("web_review");
 export const webImport = (args: { urls: string[] }) => invoke<{ text: string | null; lines: string[] }>("web_import", args);
+/** A recording split into two texts; handed back whole to undo it. */
+export type SplitText = { text: string; newText: string; title: string; sentences: number; moved: [string, string][]; before: import("./timeline/split-text").Span | null; ops: number };
+export const splitMoves = (args: { textId: string; atMs: number }) => invoke<number>("split_moves", args);
+export const splitText = (args: { textId: string; atMs: number; title: string }) => invoke<SplitText>("split_text", args);
+export const unsplitText = (args: { split: SplitText }) => invoke<void>("unsplit_text", args);
 export const renameText = (args: { textId: string; title: string }) => invoke<void>("rename_text", args);
 export const deleteTexts = (args: { textIds: string[] }) => invoke<void>("delete_texts", args);
 export const restoreTexts = (args: { textIds: string[] }) => invoke<void>("restore_texts", args);

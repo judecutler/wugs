@@ -25,10 +25,12 @@ import {
   type PeaksInfo,
   type SegmentRow,
   type TextDetail,
+  splitText,
+  unsplitText,
 } from "../api";
 import { h } from "../dom";
 import * as playback from "../playback";
-import { getSelection, getState, refreshConflicts, refreshText, reloadTexts, selectSegment, setMediaSource, showToast, subscribeSelection } from "../store";
+import { getSelection, getState, refreshConflicts, refreshText, reloadTexts, selectSegment, selectText, setMediaSource, showToast, subscribeSelection } from "../store";
 import { tint } from "../assist/logic";
 import { crossedDragThreshold, dragEdge, grabOffset, hitTest, DRAG_PX, type Edge, type Hit } from "./gestures";
 import { laneBounds, snapDragged, snapRange, type Span } from "./snap";
@@ -36,6 +38,7 @@ import { editRules, roughLines, type EditRules, type Granularity } from "./edit-
 import { checkOf, edgeEntry, UndoHistory, type SegmentCheck, type UndoEntry, type UndoStack } from "./undo";
 import { StripCache } from "./strips";
 import { nextGap, uncovered } from "./gaps";
+import { inside, splitBlocker, splitDone } from "./split-text";
 import { editBlocker, NO_TRACKS, parseTracks, shuttle, toggleHidden, toggleLocked, toggleMuted, tracksKey, pxPerSecToSlider, sliderToPxPerSec, type Tracks } from "./tracks";
 import { THEME_EVENT } from "../theme/theme";
 import {
@@ -224,7 +227,7 @@ export class TimelineView {
   private observer: ResizeObserver;
   private windowMoves: (ev: MouseEvent) => void = () => {};
   private windowUps: (ev: MouseEvent) => void = () => {};
-  private colors = { line: "#e7dbb2", ink: "#1b1a17", muted: "#625b4a", accent: "#00718a", selectedBox: "#d6f3f9", unsure: "rgba(214, 170, 40, 0.28)", veryUnsure: "rgba(196, 64, 48, 0.22)", wave: "#00819a", box: "#fffdf4", warn: "#8a5a00", overlay: "rgba(31, 29, 26, 0.82)", overlayInk: "#ffffff", mono: "monospace" };
+  private colors = { line: "#e7dbb2", ink: "#1b1a17", muted: "#625b4a", accent: "#00718a", selectedBox: "#d6f3f9", unsure: "rgba(214, 170, 40, 0.28)", veryUnsure: "rgba(196, 64, 48, 0.22)", wave: "#00819a", box: "#fffdf4", warn: "#8a5a00", page: "#fff8de", overlay: "rgba(31, 29, 26, 0.82)", overlayInk: "#ffffff", mono: "monospace" };
 
   constructor() {
     this.element = h("div", { className: "tl-wrap", tabIndex: 0 }, this.canvas, this.editBox, this.confirmBar);
@@ -258,6 +261,7 @@ export class TimelineView {
     this.colors = {
       line: token("--line", this.colors.line),
       ink: token("--ink", this.colors.ink),
+      page: token("--bg", this.colors.page),
       muted: token("--muted", this.colors.muted),
       accent: token("--accent", this.colors.accent),
       selectedBox: token("--accent-soft", this.colors.selectedBox),
@@ -331,8 +335,18 @@ export class TimelineView {
       }
     }
     this.fitDuration();
+    if (!sameText && text !== null) this.showOwnPart();
     this.onEditStateChange();
     this.onTracksChange();
+  }
+
+  /** A text about part of a recording opens on that part, playhead at its start. */
+  private showOwnPart(): void {
+    const own = this.ownView();
+    if (own === null || this.text?.span == null) return;
+    this.setVp(own);
+    const now = playback.currentMs();
+    if (!playback.isPlaying() && (now < this.text.span.start || now >= (this.text.span.end ?? Infinity))) this.seek(this.text.span.start);
   }
 
   setMedia(info: PeaksInfo | null, sourceId: string | null): void {
@@ -365,6 +379,7 @@ export class TimelineView {
     this.fitDuration();
     const v = this.vp();
     this.setVp({ ...v, t0Ms: 0, pxPerSec: fitPxPerSec(v) });
+    this.showOwnPart();
     this.onEditStateChange();
   }
 
@@ -455,10 +470,55 @@ export class TimelineView {
     this.zoomTo(this.vp().pxPerSec * factor);
   }
 
-  /** The whole recording on screen. */
+  /** The text's own part of the recording on screen; the whole recording
+   * when it has no part of its own, or when its part already fills the view. */
   fit(): void {
     const v = this.vp();
-    this.setVp({ ...v, t0Ms: 0, pxPerSec: fitPxPerSec(v) });
+    const own = this.ownView();
+    const there = own !== null && Math.abs(own.t0Ms - v.t0Ms) < 1 && Math.abs(own.pxPerSec - v.pxPerSec) < 0.01;
+    this.setVp(own !== null && !there ? own : { ...v, t0Ms: 0, pxPerSec: fitPxPerSec(v) });
+  }
+
+  /** The view of the text's own part with a little either side, or null. */
+  private ownView(): Viewport | null {
+    const own = this.text?.span ?? null;
+    if (own === null || this.info === null) return null;
+    const v = this.vp();
+    const end = own.end ?? v.durationMs;
+    const pad = Math.max(500, (end - own.start) * 0.02);
+    const from = Math.max(0, own.start - pad);
+    return clamp({ ...v, t0Ms: from, pxPerSec: (v.widthPx * 1000) / Math.max(1, Math.min(v.durationMs, end + pad) - from) });
+  }
+
+  /** Where the recording would be split, and why it cannot be now. */
+  splitTextAt(): { atMs: number; why: string | null } {
+    const atMs = Math.round(playback.currentMs());
+    return { atMs, why: this.text === null ? "Open a text first." : splitBlocker(this.info !== null, atMs, this.text.span ?? null, this.durationMs()) };
+  }
+
+  /** Make the recording from `atMs` on a new text called `title`. */
+  async splitIntoTexts(atMs: number, title: string): Promise<void> {
+    await this.track(this.splitIntoTextsNow(atMs, title));
+  }
+
+  private async splitIntoTextsNow(atMs: number, title: string): Promise<void> {
+    const text = this.text;
+    if (text === null) return;
+    const stack = this.history();
+    try {
+      let done = await splitText({ textId: text.id, atMs, title });
+      stack?.push({
+        label: "split into texts",
+        undo: () => unsplitText({ split: done }),
+        redo: async () => {
+          done = await splitText({ textId: text.id, atMs, title });
+        },
+      });
+      await this.afterEdit();
+      showToast({ tone: "info", lines: [splitDone(done.title, done.sentences), "Undo on the Timeline puts it back until the new text is edited."], action: { label: "Open it", run: () => void selectText(done.newText) } });
+    } catch (e) {
+      showToast({ tone: "error", lines: [errorText(e)] });
+    }
   }
 
   private zoomTo(pxPerSec: number): void {
@@ -584,8 +644,23 @@ export class TimelineView {
     this.drawRuler(v);
     this.drawLanes(v);
     if (this.forPicture) return;
+    this.drawElsewhere(v, hgt);
     this.drawCursor(v);
     if (this.showPerf) this.drawPerf();
+  }
+
+  /** Veil what is another text's part of this recording. */
+  private drawElsewhere(v: Viewport, height: number): void {
+    const own = this.text?.span ?? null;
+    if (own === null || this.info === null) return;
+    const ctx = this.ctx;
+    ctx.globalAlpha = 0.7;
+    ctx.fillStyle = this.colors.page;
+    const from = timeToX(v, own.start);
+    const to = own.end === null ? v.widthPx : timeToX(v, own.end);
+    if (from > 0) ctx.fillRect(0, RULER_H, Math.min(from, v.widthPx), height - RULER_H);
+    if (to < v.widthPx) ctx.fillRect(Math.max(0, to), RULER_H, v.widthPx - Math.max(0, to), height - RULER_H);
+    ctx.globalAlpha = 1;
   }
 
   private drawWave(v: Viewport, channels: number): void {
@@ -1527,7 +1602,7 @@ export class TimelineView {
     const target = this.editTrack();
     if (target === null || this.spans.length === 0) return [];
     const lane = this.lanes.find((l) => l.tierId === target.id);
-    return uncovered(this.spans, lane?.segments ?? []);
+    return uncovered(inside(this.spans, this.text?.span ?? null), lane?.segments ?? []);
   }
 
   /** Show and play the next stretch of speech the edit track has no segment over. */

@@ -4,13 +4,14 @@
 // tier gutter, the editing buttons (Auto-segment, Split, Merge, Undo, Redo)
 // and the perf toggle.
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { addTier, errorText, peopleCommand, setTier, setTierSpeaker, importMedia, linkRecording, listSources, measureTrack, peaksInfo, saveClips, saveDocument, type SourceRow, type TierTemplate } from "../api";
+import { addTier, errorText, peopleCommand, setTier, setTierSpeaker, importMedia, linkRecording, listSources, measureTrack, peaksInfo, saveClips, saveDocument, splitMoves, type SourceRow, type TierTemplate } from "../api";
 import { clipsLines, measuredLines, trackToMeasure } from "../measure/logic";
 import { emptyState, h } from "../dom";
 import { praatControls } from "../praat/control";
 import { attempt, dataGeneration, getSelection, getState, mediaSource, refreshText, reloadTexts, showToast, takeWantedMedia } from "../store";
 import { parseGranularity } from "../timeline/edit-rules";
 import { gapsLabel } from "../timeline/gaps";
+import { nextTitle, splitNote } from "../timeline/split-text";
 import { RULER_H, TimelineView, WAVE_H, TIER_H, timelineHistory } from "../timeline/view";
 import { clock } from "../timeline/tracks";
 import { CARD_TYPE, cardDrag, isCardDrag } from "../media/logic";
@@ -114,13 +115,57 @@ export const timelinePanel: PanelDef = {
       if (ev.key === "Enter") runShift();
       else if (ev.key === "Escape") shiftRow.hidden = true;
     };
+    const SPLIT_TEXT_TITLE = "Several stories or sittings in one recording: put the playhead where the next one begins, and the rest becomes a text of its own. The recording is not cut or copied.";
+    const textButton = h("button", { textContent: "Split into texts…", title: SPLIT_TEXT_TITLE });
+    const textNote = h("span", { className: "tl-shift-what" });
+    const textName = h("input", { className: "tl-text-name", maxLength: 300, ariaLabel: "Title of the new text" });
+    const textGo = h("button", { textContent: "Split", className: "primary" });
+    const textClose = h("button", { textContent: "Cancel" });
+    const textRow = h("div", { className: "tl-split-text" }, textNote, textName, textGo, textClose);
+    textRow.hidden = true;
+    let textAt = 0;
+    const openTextSplit = async () => {
+      const s = getState();
+      const where = view?.splitTextAt() ?? null;
+      if (where === null || s.kind !== "open" || s.text === null) return;
+      if (where.why !== null) {
+        showToast({ tone: "info", lines: [where.why] });
+        return;
+      }
+      const text = s.text;
+      try {
+        const n = await splitMoves({ textId: text.id, atMs: where.atMs });
+        const now = getState();
+        if (now.kind !== "open" || now.text?.id !== text.id) return;
+        textAt = where.atMs;
+        textNote.textContent = splitNote(textAt, n);
+        textName.value = nextTitle(text.title, now.texts.map((t) => t.title));
+        textRow.hidden = false;
+        textName.select();
+        textName.focus();
+      } catch (e) {
+        showToast({ tone: "error", lines: [errorText(e)] });
+      }
+    };
+    textButton.onclick = () => (textRow.hidden ? void openTextSplit() : (textRow.hidden = true));
+    textClose.onclick = () => (textRow.hidden = true);
+    const runTextSplit = () => {
+      if (view === null || textName.value.trim() === "") return;
+      textRow.hidden = true;
+      void view.splitIntoTexts(textAt, textName.value);
+    };
+    textGo.onclick = runTextSplit;
+    textName.onkeydown = (ev: KeyboardEvent) => {
+      if (ev.key === "Enter") runTextSplit();
+      else if (ev.key === "Escape") textRow.hidden = true;
+    };
     const SPLIT_TITLE = "Cut the selected segment at the playhead (S). Its text stays on the first part.";
     const MERGE_TITLE = "Join the selected segment with the next one on its track (M).";
     const splitButton = h("button", { textContent: "Split", title: SPLIT_TITLE });
     const mergeButton = h("button", { textContent: "Merge with next", title: MERGE_TITLE });
     const undoButton = h("button", { textContent: "Undo", title: "Undo (Ctrl+Z)" });
     const redoButton = h("button", { textContent: "Redo", title: "Redo (Ctrl+Shift+Z or Ctrl+Y)" });
-    const editTools = h("span", { className: "tl-edit-tools", title: "Drawn and dragged edges snap to where speech starts and ends; hold Alt to place them freely. [ ] nudge the start, Shift+[ ] the end." }, autoButton, byPicker, roughButton, shiftButton, gapButton, splitButton, mergeButton, undoButton, redoButton);
+    const editTools = h("span", { className: "tl-edit-tools", title: "Drawn and dragged edges snap to where speech starts and ends; hold Alt to place them freely. [ ] nudge the start, Shift+[ ] the end." }, autoButton, byPicker, roughButton, shiftButton, gapButton, splitButton, mergeButton, textButton, undoButton, redoButton);
     const spectroButton = h("button", { textContent: "Spectrogram", title: "Show the recording's spectrogram under the waveform (0–5000 Hz, darker where louder), made by wugs itself, a minute of view at a time" });
     spectroButton.setAttribute("aria-pressed", "false");
     const bandPicker = h(
@@ -272,7 +317,7 @@ export const timelinePanel: PanelDef = {
     const zoomSlider = h("input", { className: "tl-zoom", type: "range", min: "0", max: "1000", step: "1", value: "0", title: "Zoom" });
     zoomSlider.setAttribute("aria-label", "Zoom");
     const zoomIn = h("button", { className: "tl-zoom-step", textContent: "+", title: "Zoom in (+)", ariaLabel: "Zoom in" });
-    const fitButton = h("button", { textContent: "Fit", title: "Show the whole recording (Shift+Z)" });
+    const fitButton = h("button", { textContent: "Fit", title: "Show the whole recording, or this text's own part of it (Shift+Z)" });
     const transport = h(
       "div",
       { className: "tl-transport" },
@@ -329,6 +374,7 @@ export const timelinePanel: PanelDef = {
       { id: "timeline:start", title: "Go to the start", group: "Timeline", keys: "Home", disabled: needsRecording, run: () => view?.seekTo(0) },
       { id: "timeline:split", title: "Split at the playhead", group: "Timeline", keys: "S", words: ["cut"], disabled: () => needsView() ?? view?.editRules().split ?? null, run: () => void view?.splitAtPlayhead() },
       { id: "timeline:merge", title: "Merge with the next segment", group: "Timeline", keys: "M", words: ["join", "combine"], disabled: () => needsView() ?? view?.editRules().merge ?? null, run: () => void view?.mergeWithNext() },
+      { id: "timeline:split-text", title: "Split the recording into two texts at the playhead", group: "Timeline", words: ["cut", "story", "stories", "new text", "blade", "divide"], disabled: () => needsView() ?? view?.splitTextAt().why ?? null, run: () => void openTextSplit() },
       { id: "timeline:track", title: "Rename a track or set its language", group: "Timeline", words: ["track name", "tier", "language code", "speaker"], disabled: () => (view === null || view.editTrack() === null ? "Open a text first." : null), run: () => { const t = view?.editTrack(); if (t) editTrack(t.id); } },
       { id: "timeline:gap", title: "Go to the next speech with no segment", group: "Timeline", words: ["gap", "untranscribed", "missed", "skipped"], disabled: () => ((view?.speechGaps().length ?? 0) === 0 ? "No speech is left without a segment on this track." : null), run: () => view?.goToNextGap() },
       { id: "timeline:shift", title: "Shift a track's times earlier or later", group: "Timeline", words: ["offset", "move all", "sync", "delay"], disabled: () => (view === null || view.editTrack() === null ? "Open a text first." : null), run: () => openShift() },
@@ -645,7 +691,7 @@ export const timelinePanel: PanelDef = {
         view.onEditStateChange = updateEditButtons;
         view.onTracksChange = drawGutter;
         body.replaceChildren(view.element);
-        el.replaceChildren(toolbar, transport, shiftRow, trackRow, praat.review, main);
+        el.replaceChildren(toolbar, transport, shiftRow, textRow, trackRow, praat.review, main);
         cancelAnimationFrame(tick);
         tick = requestAnimationFrame(follow);
         lastText = "";

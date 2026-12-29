@@ -1619,6 +1619,14 @@ impl Projection {
         Ok(out)
     }
 
+    /// How many of a scope's ops are applied here.
+    pub fn ops_in_scope(&self, scope: &str) -> Result<i64, String> {
+        let mut s = self.db.prepare("SELECT COUNT(*) FROM ops_applied WHERE scope=?1")?;
+        s.bind_text(1, scope)?;
+        s.step()?;
+        Ok(s.col_i64(0))
+    }
+
     /// Deleted entities of one kind, ordered by id.
     pub fn deleted_of_kind(&self, kind: &str) -> Result<Vec<String>, String> {
         let mut s = self.db.prepare("SELECT id FROM entities WHERE kind=?1 AND tombstone=1 ORDER BY id")?;
