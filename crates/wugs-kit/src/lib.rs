@@ -340,6 +340,41 @@ pub fn update(text: &str, kit: &Kit) -> Result<String, Vec<Problem>> {
     Ok(out)
 }
 
+/// Who shares a kit, under what terms and where: `[package]`'s licence and
+/// address, `[bundle]`'s authors and summary.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sharing {
+    pub license: String,
+    pub source: String,
+    pub authors: Vec<String>,
+    pub summary: String,
+}
+
+/// Write a kit's sharing details, keeping everything else in the file. An
+/// empty detail takes its key out.
+pub fn set_sharing(text: &str, s: &Sharing) -> Result<String, Vec<Problem>> {
+    let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+        vec![problem(text, e.span(), e.message().trim().to_string())]
+    })?;
+    let before = parse(text)?.bundle.unwrap_or_default();
+    let p = table_mut(&mut doc, "package");
+    set_str(p, "type", "kit", true);
+    set_str(p, "license", &s.license, false);
+    set_str(p, "source", &s.source, false);
+    let b = table_mut(&mut doc, "bundle");
+    if s.authors.is_empty() {
+        b.remove("authors");
+    } else if before.authors != s.authors {
+        let mut a = Array::new();
+        a.extend(s.authors.iter().map(String::as_str));
+        set_value(b, "authors", Value::Array(a));
+    }
+    set_str(b, "summary", &s.summary, false);
+    let out = doc.to_string();
+    parse(&out)?;
+    Ok(out)
+}
+
 /// A kit file made ready to be someone else's copy: the original's
 /// `package.source` and `bundle.authors` are taken out, so a duplicate is
 /// never shared under the original's name and address. Its licence stays.

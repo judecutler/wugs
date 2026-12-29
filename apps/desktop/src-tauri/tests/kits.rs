@@ -389,3 +389,45 @@ fn a_starter_kit_is_added_as_the_persons_own_and_offered_until_then() {
     assert_eq!(gone.starters.len(), kits::STARTERS.len());
     assert!(kits::add_starter(&d, "nobody.knows").is_err());
 }
+
+#[test]
+fn a_kit_is_prepared_to_publish_with_an_entry_that_matches_its_files() {
+    use wugs_desktop::publish::{self, SharingDto};
+    let d = app_data();
+    let made = kits::duplicate(&d, BUNDLED_ID, "Tone work").unwrap();
+    let id = made.kit.id.as_str();
+    let out = app_data();
+    let err = publish::prepare(&d, id, &out).unwrap_err();
+    assert!(err.contains("who made it") && err.contains("the address"), "{err}");
+    let mut s = SharingDto { license: "CC-BY-4.0".into(), source: "https://example.com/ana/tone".into(), authors: vec![" Ana  Ruiz ".into(), " ".into()], summary: "For tone\nlanguages.".into() };
+    publish::set_sharing(&d, id, &s).unwrap();
+    assert!(publish::prepare(&d, id, &out).unwrap_err().contains("source is a repository"));
+    s.source = "https://github.com/ana/tone-kit".into();
+    let entry = publish::set_sharing(&d, id, &s).unwrap();
+    let b = entry.kit.bundle.unwrap();
+    assert_eq!((b.authors, b.summary.as_str()), (vec!["Ana Ruiz".to_string()], "For tone languages."));
+
+    let p = publish::prepare(&d, id, &out).unwrap();
+    let folder = PathBuf::from(&p.folder);
+    let version = &made.kit.version;
+    assert!(p.folder.ends_with(&format!("{id}-{version}-publish")));
+    let text = fs::read_to_string(folder.join(format!("index/packages/kit/{id}/{version}.json"))).unwrap();
+    let e = wugs_package::index::read_entry(&text, false).unwrap();
+    assert_eq!((e.tag.as_str(), e.commit.as_str(), e.files.len()), (format!("v{version}").as_str(), "", 1));
+    for f in &e.files {
+        let bytes = fs::read(folder.join("repository").join(&f.path)).unwrap();
+        assert_eq!((bytes.len() as u64, wugs_bundle::sha256_hex(&bytes)), (f.size, f.sha256.clone()));
+    }
+    // What is in the repository installs as it is, and Git may not touch its bytes.
+    let friend = app_data();
+    kits::install_file(&friend, &folder.join("repository/kit.toml")).unwrap();
+    assert!(fs::read_to_string(folder.join("repository/.gitattributes")).unwrap().contains("* -text"));
+    let steps = fs::read_to_string(folder.join("STEPS.md")).unwrap();
+    assert!(steps.contains(&format!("tag `v{version}`")) && steps.contains("named `tone-kit` under `ana`"), "{steps}");
+    // Again beside the first; no scratch folder is left; wugs's own kits are not republished.
+    assert!(publish::prepare(&d, id, &out).unwrap().folder.ends_with("publish (2)"));
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 2);
+    assert!(publish::prepare(&d, BUNDLED_ID, &out).unwrap_err().contains("Duplicate it"));
+    kits::add_starter(&d, kits::STARTERS[0].0).unwrap();
+    assert!(publish::prepare(&d, kits::STARTERS[0].0, &out).unwrap_err().contains("Duplicate it"));
+}

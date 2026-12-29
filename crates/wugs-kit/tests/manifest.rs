@@ -462,3 +462,17 @@ fn a_bundle_is_checked_like_any_kit_input() {
     let m = messages(&bundled("").replace("version = \"1.0.0\"\n\n[bundle]", "\n[bundle]").replace("license", "version = \"1.0.0\"\nlicense")).join("\n");
     assert!(m.contains("set kit.version to the same"), "{m}");
 }
+
+#[test]
+fn sharing_details_are_written_in_place() {
+    let text = "# mine\n[kit]\nid = \"a\"\nname = \"A\"\nversion = \"1.0\"\n\n[tools]\nenabled = [\"texts\"] # just these\n\n[layout]\npanels = [{ panel = \"texts\" }]\n";
+    let s = wugs_kit::Sharing { license: "CC-BY-4.0".into(), source: "https://github.com/a/b".into(), authors: vec!["A. Tester".into(), "B".into()], summary: "One line.".into() };
+    let out = wugs_kit::set_sharing(text, &s).unwrap();
+    assert!(out.starts_with("# mine\n[kit]") && out.contains("# just these"), "{out}");
+    let b = wugs_kit::parse(&out).unwrap().bundle.unwrap();
+    assert_eq!((b.license.as_str(), b.source.as_str(), b.authors.len(), b.summary.as_str()), ("CC-BY-4.0", "https://github.com/a/b", 2, "One line."));
+    assert_eq!(wugs_kit::set_sharing(&out, &s).unwrap(), out, "the same details change nothing");
+    let cleared = wugs_kit::set_sharing(&out, &wugs_kit::Sharing::default()).unwrap();
+    assert_eq!(wugs_kit::parse(&cleared).unwrap().bundle.unwrap(), wugs_kit::Bundle::default());
+    assert!(wugs_kit::set_sharing(text, &wugs_kit::Sharing { source: "ftp://x".into(), ..s }).is_err(), "a bad address is refused, not written");
+}

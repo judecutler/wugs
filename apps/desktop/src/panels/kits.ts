@@ -5,9 +5,9 @@
 // read-only; "Duplicate" makes an editable copy. A kit's wug (its `[wug]`)
 // is picked here too, with a live preview.
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { errorText, kitAddStarter, kitCode, kitDelete, kitDuplicate, kitInspect, kitInstall, kitSave, kitSaveCode, kitShare, type KitEntry, type KitFileView, type KitsView } from "../api";
+import { errorText, kitAddStarter, kitCode, kitDelete, kitDuplicate, kitInspect, kitInstall, kitPrepare, kitSave, kitSaveCode, kitSetSharing, kitShare, type KitEntry, type KitFileView, type KitsView } from "../api";
 import { emptyState, h } from "../dom";
-import { bundleLines, describeLayout, kitFileLines, kitNotes, withoutPanel, type Kit } from "../kits/logic";
+import { authorsFrom, bundleLines, describeLayout, kitFileLines, kitNotes, publishGaps, publishNote, sharingOf, withoutPanel, type Kit, type Sharing } from "../kits/logic";
 import { accessoryColour, paint, SLOTS, wear, wornIn } from "../kits/wug-picker";
 import { currentArrangement, reloadKits, useKit } from "../kits/workspace";
 import { getKits, setKits, showToast } from "../store";
@@ -34,6 +34,8 @@ export const kitsPanel: PanelDef = {
   create(): PanelView {
     const el = h("div", { className: "panel panel-kits" });
     let busy = false;
+    /** Whether what is on screen was drawn mid-action, its buttons off. */
+    let drawnBusy = false;
     /** The kit a "Duplicate" name field is open for, and its typed name. */
     let duplicating: { source: string; name: string } | null = null;
     /** A kit file opened for its install screen, before anything is written. */
@@ -127,6 +129,7 @@ export const kitsPanel: PanelDef = {
     }
 
     function drawAll() {
+      drawnBusy = busy;
       const view = getKits();
       if (view === null) {
         el.replaceChildren(emptyState("Kits", "Loading the installed kits…"));
@@ -287,7 +290,8 @@ export const kitsPanel: PanelDef = {
         textField(kit, "subtitle", "Subtitle", ro, 40),
         textField(kit, "version", "Version", ro, 40),
         textField(kit, "description", "About", ro, 500),
-        kit.bundle === undefined
+        ro ? null : sharingForm(kit),
+        kit.bundle === undefined || !ro
           ? null
           : h("section", { className: "kit-bundle" }, h("h4", { textContent: "As a package" }), h("ul", {}, ...bundleLines(kit.bundle).map((line) => h("li", { textContent: line })))),
         h("h4", { textContent: "Wug" }),
@@ -313,6 +317,60 @@ export const kitsPanel: PanelDef = {
             ),
         codeView(kit, entry.bundled),
       );
+    }
+
+    /** Who made the kit, its terms and its address, and the folder that publishes it. */
+    function sharingForm(kit: Kit) {
+      const s = sharingOf(kit.bundle);
+      const field = (key: keyof Sharing, label: string, placeholder: string, max: number) => {
+        const input = h("input", { value: key === "authors" ? s.authors.join(", ") : s[key], placeholder, maxLength: max });
+        input.setAttribute("aria-label", label);
+        input.dataset.focus = `share:${kit.id}:${key}`;
+        if (key === "license") input.setAttribute("list", "kit-licences");
+        input.onchange = () =>
+          void act(async () => {
+            const now = latest(kit.id);
+            if (now === null) return;
+            const before = sharingOf(now.bundle);
+            const next: Sharing = { ...before, [key]: key === "authors" ? authorsFrom(input.value) : input.value.trim() };
+            if (JSON.stringify(next) === JSON.stringify(before)) return;
+            await kitSetSharing({ id: kit.id, sharing: next });
+            if (!dirty(kit.id) && drafts.has(kit.id)) await loadCode(kit.id);
+            await reloadKits();
+          }, true);
+        input.onkeydown = (e) => {
+          if (e.key === "Enter") input.blur();
+        };
+        return h("div", { className: "field-row" }, h("label", { textContent: label }), input);
+      };
+      const gaps = publishGaps(kit, s);
+      const more = (kit.bundle?.requires.length ?? 0) > 0 || kit.bundle?.examples !== undefined;
+      return h(
+        "section",
+        { className: "kit-sharing" },
+        h("h4", { textContent: "Share it" }),
+        field("summary", "Summary", "One line: who it is for and what it does", 500),
+        field("authors", "Made by", "Your name; several with commas", 400),
+        field("license", "Licence", "CC-BY-4.0", 80),
+        h("datalist", { id: "kit-licences" }, ...["CC-BY-4.0", "CC0-1.0", "MIT", "MPL-2.0"].map((l) => h("option", { value: l }))),
+        field("source", "Address", "https://github.com/you/your-kit", 200),
+        ...(more && kit.bundle !== undefined ? [h("ul", {}, ...bundleLines({ ...kit.bundle, summary: "", authors: [], license: "", source: "" }).map((line) => h("li", { textContent: line })))] : []),
+        h("p", { className: "kit-note", textContent: publishNote(gaps) }),
+        h(
+          "div",
+          { className: "kit-actions" },
+          h("button", { type: "button", className: "kit-prepare", textContent: "Prepare to publish…", disabled: busy || gaps.length > 0, onclick: () => void prepare(kit) }),
+        ),
+      );
+    }
+
+    async function prepare(kit: Kit) {
+      const folder = await pickFile({ directory: true, title: "Choose where the folder to publish goes" });
+      if (typeof folder !== "string") return;
+      await act(async () => {
+        const made = await kitPrepare({ id: kit.id, folder });
+        showToast({ tone: "info", lines: [`Made ${made.folder}.`, "Open STEPS.md in it: it says what to do next. Nothing was sent."] });
+      });
     }
 
     function textField(kit: Kit, key: "name" | "subtitle" | "version" | "description", label: string, ro: boolean, max: number) {
@@ -575,7 +633,12 @@ export const kitsPanel: PanelDef = {
       });
     }
 
-    const view = sliced(el, getKits, draw, { holdWhileEditing: true });
+    const view = sliced(el, getKits, draw, {
+      holdWhileEditing: true,
+      // A save redraws from the new kit before it ends: draw once more then,
+      // or the buttons stay off.
+      equal: (a, b) => a === b && !(drawnBusy && !busy),
+    });
     return view;
   },
 };
