@@ -187,6 +187,11 @@ class Run:
         if msg.type == "error":
             self.errors.append(f"console.error: {msg.text}")
 
+    def timeline_more(self, label):
+        """A tool under More in the Timeline's toolbar."""
+        self.page.locator(".panel-timeline .tl-more").click()
+        self.page.locator(".panel-timeline .menu-item", has_text=label).click()
+
     def wanted(self, name):
         return not self.only or any(o in name for o in self.only)
 
@@ -361,7 +366,7 @@ def main():
             run.page.evaluate("async () => (await import('/src/store.ts')).showToast(null)")
             # The Timeline as a picture for a paper.
             run.page.evaluate("window.__WUGS_PICK__ = '/tmp/figures'")
-            run.page.locator(".panel-timeline .tl-toolbar button", has_text="Save picture").click()
+            run.timeline_more("Save picture…")
             run.page.wait_for_timeout(500)
             run.page.evaluate("window.__WUGS_PICK__ = null")
             saved = run.page.evaluate("window.__WUGS_SAVED__") or {}
@@ -380,7 +385,7 @@ def main():
             run.page.locator(".panel-timeline .tl-track-row button", has_text="Cancel").click()
 
             # Shift times: the row names the track and moves it by the milliseconds typed.
-            run.page.locator(".panel-timeline .tl-toolbar button", has_text="Shift times").click()
+            run.timeline_more("Shift times…")
             run.page.locator(".panel-timeline .tl-shift-ms").fill("-200")
             run.shot("state-timeline-shift", run.page.locator(".panel-timeline .tl-shift"))
             run.page.locator(".panel-timeline .tl-shift button", has_text="Move").click()
@@ -487,7 +492,7 @@ def main():
                   Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, get: () => at, set: (v) => (at = v) });
                 }"""
             )
-            tl.locator("button", has_text="Split into texts…").click()
+            run.timeline_more("Split into texts…")
             tl.locator(".tl-split-text input").wait_for()
             run.shot("state-split-text", tl)
             tl.locator(".tl-split-text button", has_text="Split").click()

@@ -71,3 +71,57 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: cargo test
         working-directory: apps/desktop/src-tauri
+
+  # wugs itself, its Rust backend and the system's webview, worked through WebDriver
+  # (apps/desktop/tools/real-app). macOS has no WebDriver for app webviews.
+  real-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Tauri system dependencies and the webview's driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev xvfb dbus-daemon
+          # Ubuntu 26.04 renamed the driver's package.
+          sudo apt-get install -y webkitgtk-webdriver || sudo apt-get install -y webkit2gtk-driver
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          key: real-app
+      - run: cargo install tauri-driver --locked
+      - run: npm ci
+        working-directory: apps/desktop
+      - run: cargo build
+        working-directory: apps/desktop/src-tauri
+      # WebView2 no longer takes its debugging port from the variable msedgedriver
+      # sets (actions/runner-images#14738), but it still takes it from this policy.
+      # Only this throwaway machine is told so; the app opens no port of its own.
+      - name: Let the driver reach the app's webview
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'wugs-desktop.exe' -Value '--remote-debugging-port=0' -PropertyType String -Force | Out-Null
+          # The machine's own driver follows Edge, which can be a version ahead of the webview.
+          $id = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$id").pv
+          Write-Host "WebView2 $version"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP\driver.zip"
+          Expand-Archive "$env:RUNNER_TEMP\driver.zip" "$env:RUNNER_TEMP\driver"
+          "EDGEWEBDRIVER=$env:RUNNER_TEMP\driver" >> $env:GITHUB_ENV
+      - run: python3 tools/real-app/test.py --out real-app-shots
+        shell: bash
+        working-directory: apps/desktop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-app-${{ matrix.os }}
+          path: apps/desktop/real-app-shots
+          retention-days: 7

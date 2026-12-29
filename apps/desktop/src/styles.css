@@ -426,14 +426,16 @@ form.inline input { flex: 1; min-width: 0; }
 /* Timeline (canvas): toolbar on top, fixed tier gutter on the left, one
    canvas filling the rest. The canvas area never scrolls the DOM; panning
    and zooming live in the canvas itself. */
-.panel-timeline { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.tl-toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); background: transparent; }
+.panel-timeline { display: flex; flex-direction: column; padding: 0; overflow: hidden auto; }
+.tl-toolbar { display: flex; flex-wrap: wrap; gap: 2px 4px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); background: transparent; }
 .tl-toolbar button { white-space: nowrap; }
 .tl-toolbar .tl-sources { min-width: 0; flex: 0 1 auto; }
 .tl-toolbar .tl-sources { max-width: 260px; }
 .tl-toolbar button.active { border-color: var(--accent); background: var(--accent-soft); }
-.tl-toolbar .tl-edit-tools { display: inline-flex; flex-wrap: wrap; min-width: 0; gap: 4px; padding: 0 6px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
-.tl-main { display: flex; flex: 1; min-height: 0; }
+/* Its buttons wrap among the others, so no row is left half empty. */
+.tl-toolbar .tl-edit-tools, .tl-toolbar .praat-bar { display: contents; }
+/* The ruler, the waveform and one track; a shorter panel scrolls. */
+.tl-main { display: flex; flex: 1 0 auto; min-height: 188px; height: 0; }
 .tl-gutter { position: relative; width: 148px; border-right: 1px solid var(--line); background: var(--emphasis); font-size: var(--text-xs); flex: none; }
 .tl-gutter-wave, .tl-gutter-tier { position: absolute; left: 0; right: 0; display: flex; align-items: flex-start; gap: 4px; padding: 4px 4px 4px 8px; color: var(--chrome-ink); border-bottom: 1px solid var(--line); }
 .tl-gutter-wave { color: var(--muted); }
@@ -461,6 +463,8 @@ form.inline input { flex: 1; min-width: 0; }
 .tl-gutter-lanes { position: relative; height: 100%; }
 .tl-body { flex: 1; min-width: 0; position: relative; }
 .tl-lane-bar { position: absolute; right: 0; bottom: 0; width: 14px; overflow-x: hidden; overflow-y: auto; z-index: 4; }
+/* Windows' scrollbar fills the box; content with no width would not scroll. */
+.tl-lane-bar > div { width: 1px; }
 .tl-wrap { position: absolute; inset: 0; outline: none; }
 .tl-wrap:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 .tl-canvas { position: absolute; inset: 0; display: block; }
@@ -876,6 +880,7 @@ button.welcome-link:hover { text-decoration: underline; }
 }
 .menu-item:hover, .menu-item:focus-visible { background: var(--accent-soft); outline: none; }
 .menu-item.checked::before { content: ""; position: absolute; left: 11px; top: 11px; width: 5px; height: 9px; border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); transform: rotate(45deg); }
+.menu-list.is-floating { position: fixed; right: auto; overflow-y: auto; }
 .menu-note { font-size: var(--text-xs); color: var(--muted); font-weight: 400; }
 .menu-heading { font-size: var(--text-xs); font-weight: 650; color: var(--muted); padding: 6px 10px 2px; }
 .menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }

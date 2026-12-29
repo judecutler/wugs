@@ -6,13 +6,14 @@ import { h } from "./dom";
 
 export type MenuItem =
   /** `checked` makes it a checkbox item; with `radio`, one of a set of choices. */
-  | { label: string; run: () => void; note?: string; checked?: boolean; radio?: boolean; disabled?: boolean }
+  | { label: string; run: () => void; note?: string; title?: string; checked?: boolean; radio?: boolean; disabled?: boolean }
   | { heading: string }
   | "separator";
 
 /** `key` names the menu for focus after a redraw; it defaults to the label,
- * so give one when the label can change (the kit switcher). */
-export function menuButton(label: string, items: () => MenuItem[], opts: { title?: string; className?: string; key?: string } = {}): HTMLElement {
+ * so give one when the label can change (the kit switcher). `floating` lays
+ * the list over everything, for a menu inside a panel that would cut it off. */
+export function menuButton(label: string, items: () => MenuItem[], opts: { title?: string; className?: string; key?: string; floating?: boolean } = {}): HTMLElement {
   const button = h("button", {
     className: `menu-button ${opts.className ?? ""}`.trim(),
     textContent: label,
@@ -58,6 +59,7 @@ export function menuButton(label: string, items: () => MenuItem[], opts: { title
           {
             className: `menu-item${item.checked ? " checked" : ""}`,
             disabled: item.disabled ?? false,
+            title: item.title ?? "",
             onclick: () => {
               close(true);
               item.run();
@@ -87,6 +89,14 @@ export function menuButton(label: string, items: () => MenuItem[], opts: { title
       e.preventDefault();
     };
     wrap.append(list);
+    if (opts.floating === true) {
+      const at = button.getBoundingClientRect();
+      const below = window.innerHeight - at.bottom - 12;
+      list.classList.add("is-floating");
+      list.style.top = `${at.bottom + 4}px`;
+      list.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - list.offsetWidth - 8))}px`;
+      list.style.maxHeight = `${Math.max(160, below)}px`;
+    }
     button.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", onOutside, true);
     entries()[0]?.focus();

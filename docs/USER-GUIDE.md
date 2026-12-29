@@ -216,13 +216,13 @@ The **Next gap** button in the Timeline toolbar shows how many stretches of spee
 
 ### Time a transcription you typed first
 
-Perhaps you typed or imported the sentences before timing them: from a notebook, a plain-text file, or the speaker's own written version. Load the recording in the Timeline, select a segment on that track (or none, for the utterance track), and press **Time typed sentences**. wugs finds the stretches of speech in the recording and places the sentences over them in order. Each sentence takes as much speech as its length suggests. A long sentence may cover several stretches, two short ones may share one, and a cough may be left out.
+Perhaps you typed or imported the sentences before timing them: from a notebook, a plain-text file, or the speaker's own written version. Load the recording in the Timeline, select a segment on that track (or none, for the utterance track), and choose **More › Time typed sentences**. wugs finds the stretches of speech in the recording and places the sentences over them in order. Each sentence takes as much speech as its length suggests. A long sentence may cover several stretches, two short ones may share one, and a cough may be left out.
 
 The result is a first guess, not a careful alignment. Play each sentence, then drag its edges to where it really starts and ends. **Undo** takes all the times away again, as long as you have not moved them since. The button works only on a track whose segments have no times yet.
 
 ### Move a whole track earlier or later
 
-If a recording was trimmed, or exported again with a different start, every segment can be off by the same amount. Select a segment on that track (or none, for the utterance track), press **Shift times…**, type how many milliseconds to move by (negative moves earlier) and press **Move**. Every timed segment of that track in this text moves together; **Undo** moves them back. A move that would start a segment before the recording does is refused.
+If a recording was trimmed, or exported again with a different start, every segment can be off by the same amount. Select a segment on that track (or none, for the utterance track), choose **More › Shift times…**, type how many milliseconds to move by (negative moves earlier) and press **Move**. Every timed segment of that track in this text moves together; **Undo** moves them back. A move that would start a segment before the recording does is refused.
 
 ### Split, merge, and nudge
 
@@ -247,7 +247,7 @@ To split, first click the waveform inside the selected segment to put the playhe
 Did one recording catch two stories, or a word list and then a conversation? Make each one its own text.
 
 1. Put the playhead where the next text begins.
-2. Press **Split into texts…**. wugs says how many segments go to the new text.
+2. Choose **More › Split into texts…**. wugs says how many segments go to the new text.
 3. Give the new text a title and press **Split**.
 
 The recording is not cut or copied: both texts use it, each for its own part. The segments that start after the playhead go to the new text with their translations, words, glosses and notes. A segment the playhead stands in stays with the first text, so split that segment first if you need to. The new text keeps the details, such as the place and the speakers, and the sharing level.
@@ -810,7 +810,7 @@ The choice is saved with the recording for everyone on the project. **Measure…
 
 ### Measure a track
 
-Click **Measure…** in the Timeline toolbar to measure every timed segment of a track and save the numbers as a CSV table, ready for R, Python or a spreadsheet. wugs measures the track of the selected segment, or the utterance track when nothing is selected. Choose a folder outside the project, and the table goes there.
+Choose **More › Measure…** in the Timeline toolbar to measure every timed segment of a track and save the numbers as a CSV table, ready for R, Python or a spreadsheet. wugs measures the track of the selected segment, or the utterance track when nothing is selected. Choose a folder outside the project, and the table goes there.
 
 Each row is one segment: its label, start and end, duration, mean, lowest and highest pitch, how much of it is voiced, mean intensity, F1 to F3 at its middle, F1 to F3 averaged over its middle half (the steady part of a vowel), and its pitch at ten points spread evenly through it (5% to 95% of the way), for drawing tone and intonation contours. A value is left empty where there is nothing to measure, such as pitch in a voiceless stretch. The last column says what analysed it: your Praat when wugs finds it, else wugs's own analysis. The numbers are the same ones the Pitch, Intensity and Formants overlays draw.
 
@@ -818,7 +818,7 @@ Segments without times are left out, and the message after measuring says how ma
 
 ### Save segments as sound files
 
-Click **Save clips…** in the Timeline toolbar to save every timed segment of a track as its own WAV file, the way Praat's "Extract all intervals" does. wugs uses the same track as **Measure…**. Choose a folder outside the project. wugs makes a folder named after the text and track, and puts these files in it:
+Choose **More › Save clips…** in the Timeline toolbar to save every timed segment of a track as its own WAV file, the way Praat's "Extract all intervals" does. wugs uses the same track as **Measure…**. Choose a folder outside the project. wugs makes a folder named after the text and track, and puts these files in it:
 
 - one WAV per segment, at the recording's own quality, numbered in time order and named after its transcription, such as `007 kesi mopa.wav`;
 - `clips.csv`, with each file's name, start, end, duration, transcription and translation.
@@ -827,7 +827,7 @@ Use the clips in a Praat script that runs over a folder, as stimuli for a listen
 
 ### Save the Timeline as a picture
 
-For a figure in a paper or a slide, zoom the Timeline to the stretch you want, turn on the spectrogram or the pitch, intensity and formant curves if you want them, and click **Save picture…** in the toolbar. wugs saves what the Timeline shows as a PNG on white, at three times the screen's size so it prints sharp: the time ruler, the waveform, what is turned on over it, and every track with its segments and its name in a margin on the left. The playhead, the selection and the machine tints are left out; hidden tracks stay empty. The palette finds it too ("figure", "picture").
+For a figure in a paper or a slide, zoom the Timeline to the stretch you want, turn on the spectrogram or the pitch, intensity and formant curves if you want them, and choose **More › Save picture…** in the toolbar. wugs saves what the Timeline shows as a PNG on white, at three times the screen's size so it prints sharp: the time ruler, the waveform, what is turned on over it, and every track with its segments and its name in a margin on the left. The playhead, the selection and the machine tints are left out; hidden tracks stay empty. The palette finds it too ("figure", "picture").
 
 ### Plot the vowel space
 

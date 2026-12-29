@@ -25,6 +25,8 @@ export function watchPanels() {
   };
   window.addEventListener("pointerdown", note, true);
   window.addEventListener("keydown", note, true);
+  // Voice control and screen readers press a button with a click alone.
+  window.addEventListener("click", note, true);
 }
 
 const panelId = (el: Element | null): string => [...(el?.classList ?? [])].find((c) => c.startsWith("panel-"))?.slice(6) ?? "";
