@@ -367,6 +367,12 @@ export const kitDelete = (args: { id: string }) => invoke<KitsView>("kit_delete"
 /** Who shares a kit, under what terms and where (publish::SharingDto). */
 export type KitSharing = { license: string; source: string; authors: string[]; summary: string };
 export const kitSetSharing = (args: { id: string; sharing: KitSharing }) => invoke<KitEntry>("kit_set_sharing", args);
+type PkView = import("./packages/logic").PackagesView;
+export const packagesView = () => invoke<PkView>("packages_view");
+export const packagesRefresh = () => invoke<PkView>("packages_refresh");
+export const packagesAddIndex = (args: { address: string }) => invoke<PkView>("packages_add_index", args);
+export const packagesRemoveIndex = (args: { url: string }) => invoke<PkView>("packages_remove_index", args);
+export const packageInstall = (args: { index: string; kind: string; id: string; version: string }) => invoke<import("./packages/logic").InstalledPackage>("package_install", args);
 /** A folder ready to publish: the repository's files, the index entry and the steps. */
 export const kitPrepare = (args: { id: string; folder: string }) => invoke<{ folder: string; files: number; bytes: number }>("kit_prepare", args);
 export const kitAddStarter = (args: { id: string }) => invoke<KitEntry>("kit_add_starter", args);

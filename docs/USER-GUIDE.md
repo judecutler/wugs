@@ -50,6 +50,17 @@ Some kits are ready-made but not built in. In the Kits panel, under **Starter ki
 
 In the Kits panel, press **Save as a file…** beside a kit. wugs saves one `.wugskit` file with the kit and its example project. You can put it on a USB stick or a shared drive, or send it by email. To install a kit file, press **Install a kit file…**. Before anything is installed, wugs shows what the kit holds, what it relies on, and whether the file was damaged on the way. Kit files are not signed yet, so install kits only from people you trust.
 
+### Add a kit from an index
+
+The **Packages** panel lists kits other people made. The lists come from indexes: pages that say where each kit lives and what its exact files are.
+
+1. Open the **Packages** panel. If it is closed, open **Settings**, then **Closed panels**.
+2. Under **Indexes**, paste an index's address and press **Add index**. Add only an index run by people you trust. wugs has no public index yet.
+3. Press **Add** on a kit. wugs downloads it from its author's GitHub page and checks every file. If one file differs from what the index lists, nothing is added.
+4. Switch to the kit from the kit menu in the top bar.
+
+Press **Read again** to look for new versions. A kit with a newer version shows **Update**. If you changed your copy, wugs keeps your changes as a separate kit named "… (mine)" and then updates the original. wugs never updates a kit by itself, and it keeps the last list so you can read it offline.
+
 ### Publish a kit
 
 You can put a kit you made in a public GitHub repository, so anyone can find and install it.

@@ -57,6 +57,7 @@ pub mod gloss_types;
 pub mod identity;
 pub mod interchange;
 pub mod kits;
+pub mod packages;
 pub mod publish;
 pub mod layout;
 pub mod lexicon;
@@ -2571,6 +2572,31 @@ fn kit_set_sharing(dir: State<AppData>, id: String, sharing: publish::SharingDto
     publish::set_sharing(&dir.0, &id, &sharing)
 }
 
+#[tauri::command(async)]
+fn packages_view(dir: State<AppData>) -> Result<packages::PackagesView, String> {
+    packages::view(&dir.0)
+}
+
+#[tauri::command(async)]
+fn packages_refresh(dir: State<AppData>) -> Result<packages::PackagesView, String> {
+    packages::refresh(&dir.0, &packages::fetch)
+}
+
+#[tauri::command(async)]
+fn packages_add_index(dir: State<AppData>, address: String) -> Result<packages::PackagesView, String> {
+    packages::add_index(&dir.0, &address, &packages::fetch)
+}
+
+#[tauri::command(async)]
+fn packages_remove_index(dir: State<AppData>, url: String) -> Result<packages::PackagesView, String> {
+    packages::remove_index(&dir.0, &url)
+}
+
+#[tauri::command(async)]
+fn package_install(dir: State<AppData>, index: String, kind: String, id: String, version: String) -> Result<packages::Installed, String> {
+    packages::install(&dir.0, &index, &kind, &id, &version, &packages::fetch)
+}
+
 #[tauri::command]
 fn kit_prepare(dir: State<AppData>, id: String, folder: String) -> Result<publish::Prepared, String> {
     publish::prepare(&dir.0, &id, std::path::Path::new(&folder))
@@ -3114,6 +3140,11 @@ pub fn run() {
             kit_add_starter,
             kit_set_sharing,
             kit_prepare,
+            packages_view,
+            packages_refresh,
+            packages_add_index,
+            packages_remove_index,
+            package_install,
             kit_inspect,
             kit_share,
             kit_set_active,

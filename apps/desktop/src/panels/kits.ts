@@ -297,7 +297,7 @@ export const kitsPanel: PanelDef = {
         h("h4", { textContent: "Wug" }),
         wugPicker(kit, ro),
         h("h4", { textContent: "Tools" }),
-        h("p", { className: "kit-note", textContent: "Conflicts, Devices and Kits are always offered." }),
+        h("p", { className: "kit-note", textContent: "Conflicts, Devices, Kits, Packages and Help are always offered." }),
         h("div", { className: "kit-tools" }, ...toolPanels().map((id) => toolBox(kit, id, ro))),
         ...kit.tools.filter((t) => !isPanelId(t)).map((t) => h("div", { className: "kit-note" }, `${t}: not in this version`, ro ? null : h("button", { type: "button", className: "lx-x", textContent: "×", title: `Take ${t} out of the kit`, onclick: () => void save(kit.id, (k) => ({ ...k, tools: k.tools.filter((x) => x !== t) })) }))),
         h("h4", { textContent: "How the workspace starts" }),

@@ -71,6 +71,7 @@ PANELS = [
     ("conflicts", "Conflicts"),
     ("devices", "Devices"),
     ("kits", "Kits"),
+    ("packages", "Packages"),
     ("help", "Help"),
 ]
 
@@ -583,6 +584,20 @@ def main():
             run.page.locator(".kit-prepare:not([disabled])").wait_for()
             run.page.locator(".kit-prepare").scroll_into_view_if_needed()
             run.shot("state-kit-sharing", run.page.locator(".panel-kits"))
+            # A kit from an index: updated with one press, its card then says installed (roadmap 37).
+            run.front("packages", "Packages")
+            pk = run.page.locator(".panel-packages")
+            pk.locator(".pk-card", has_text="Treebank desk").locator("button").click()
+            pk.locator(".pk-card", has_text="Treebank desk").locator(".kit-badge").wait_for()
+            pk.locator(".pk-bar input").fill("tone")
+            if pk.locator(".pk-card").count() != 1:
+                failures.append("Packages: finding a kit did not narrow the list")
+            pk.locator(".pk-bar input").fill("")
+            pk.locator(".pk-add input").fill("https://archive.example.org/wugs/")
+            pk.locator(".pk-add button").click()
+            pk.locator(".pk-sources li").nth(1).wait_for()
+            run.shot("state-packages", pk)
+            run.front("kits", "Kits")
             # The starter kit (roadmap 40): added as one's own, then used like any kit.
             run.page.locator(".panel-kits .kit-starters").scroll_into_view_if_needed()
             run.shot("state-kit-starters", run.page.locator(".panel-kits"))
