@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { addsFor, bundleLines, describeLayout, kitNotes, placementsFrom, withoutPanel, type Kit, type Placement, type SerializedLayout, kitFileLines } from "./logic.ts";
 
@@ -209,4 +210,21 @@ test("a kit file's install screen says what comes with it", () => {
   assert.equal(lines[3], "Dataset tagset 1.0: in the file (3.0 MB), checked against the kit's hash.");
   assert.match(lines[4]!, /^Model udpipe-en 2.5 for morphosyntax: not in the file/);
   assert.equal(lines.at(-1), "Not signed: wugs cannot say who made it. Install kits from people you trust.");
+});
+
+test("every kit file in the repository names only panels this build has", () => {
+  const registry = readFileSync(new URL("../panels/registry.ts", import.meta.url), "utf8");
+  const panels = new Set([...registry.matchAll(/^  ([a-z]+): [a-zA-Z]+Panel,$/gmu)].map((m) => m[1]!));
+  assert.ok(panels.size > 40);
+  const kits = new URL("../../../../kits/", import.meta.url);
+  let seen = 0;
+  for (const kit of readdirSync(kits)) {
+    const toml = readFileSync(new URL(`${kit}/kit.toml`, kits), "utf8");
+    const enabled = /enabled = \[([^\]]*)\]/u.exec(toml)![1]!.replace(/#.*$/gmu, "");
+    const tools = [...enabled.matchAll(/"([^"]+)"/gu)].map((m) => m[1]!);
+    for (const t of tools) assert.ok(panels.has(t), `${kit}: ${t}`);
+    for (const m of toml.matchAll(/panel = "([^"]+)"/gu)) assert.ok(tools.includes(m[1]!) || ["conflicts", "devices", "kits", "help"].includes(m[1]!), `${kit} places ${m[1]}, which it does not offer`);
+    seen += 1;
+  }
+  assert.ok(seen >= 4);
 });

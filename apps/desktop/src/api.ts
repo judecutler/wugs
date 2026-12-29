@@ -355,13 +355,16 @@ export const loadLayout = (args: { kit: string }) => invoke<string | null>("load
 // Kits: src-tauri/src/kits.rs. The built-in kits are read-only; user kits are
 // files in app data. Problems in a kit come back as one error, a line each.
 export type KitEntry = { kit: Kit; bundled: boolean };
-export type KitsView = { active: string; kits: KitEntry[]; broken: { file: string; problems: string[] }[] };
+export type KitsView = { active: string; kits: KitEntry[]; broken: { file: string; problems: string[] }[]; starters: StarterKit[] };
+/** A kit wugs offers to install (kits::STARTERS), not installed yet. */
+export type StarterKit = { id: string; name: string; subtitle: string; summary: string };
 export const kitsList = () => invoke<KitsView>("kits_list");
 export const kitCode = (args: { id: string }) => invoke<string>("kit_code", args);
 export const kitSave = (args: { id: string; kit: Kit }) => invoke<KitEntry>("kit_save", args);
 export const kitSaveCode = (args: { id: string; code: string }) => invoke<KitEntry>("kit_save_code", args);
 export const kitDuplicate = (args: { source: string; name: string }) => invoke<KitEntry>("kit_duplicate", args);
 export const kitDelete = (args: { id: string }) => invoke<KitsView>("kit_delete", args);
+export const kitAddStarter = (args: { id: string }) => invoke<KitEntry>("kit_add_starter", args);
 export const kitInstall = (args: { path: string }) => invoke<KitEntry>("kit_install", args);
 /** What installing a kit file would add, before anything is written (src-tauri/src/kits.rs). */
 export type KitFileView = {

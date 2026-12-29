@@ -2565,6 +2565,11 @@ fn kit_install(dir: State<AppData>, path: String) -> Result<kits::KitEntry, Stri
     kits::install_file(&dir.0, std::path::Path::new(&path))
 }
 
+#[tauri::command]
+fn kit_add_starter(dir: State<AppData>, id: String) -> Result<kits::KitEntry, String> {
+    kits::add_starter(&dir.0, &id)
+}
+
 /// What installing a kit file would add, before anything is written.
 #[tauri::command(async)]
 fn kit_inspect(dir: State<AppData>, path: String) -> Result<kits::KitFileView, String> {
@@ -3095,6 +3100,7 @@ pub fn run() {
             kit_duplicate,
             kit_delete,
             kit_install,
+            kit_add_starter,
             kit_inspect,
             kit_share,
             kit_set_active,

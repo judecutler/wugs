@@ -22,6 +22,10 @@ pub const GLYPHS_ID: &str = "org.wugs.glyphs";
 /// Every built-in kit, Tongues first (the default).
 pub const BUILT_IN: [(&str, &str); 3] = [(BUNDLED_ID, BUNDLED), (SCROLLS_ID, SCROLLS), (GLYPHS_ID, GLYPHS)];
 
+/// Kits wugs offers but does not build in: Add installs the file as a kit
+/// of the person's own, by the same road as a kit file from anyone else.
+pub const STARTERS: [(&str, &str); 1] = [("org.wugs.typology", include_str!("../../../../kits/typology/kit.toml"))];
+
 /// A built-in kit's file, or None for a user kit.
 pub fn built_in(id: &str) -> Option<&'static str> {
     BUILT_IN.iter().find(|(k, _)| *k == id).map(|(_, text)| *text)
@@ -124,6 +128,17 @@ pub struct KitsView {
     pub active: String,
     pub kits: Vec<KitEntry>,
     pub broken: Vec<BrokenKit>,
+    /// Starter kits not installed yet.
+    pub starters: Vec<StarterView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StarterView {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub summary: String,
 }
 
 impl From<&Kit> for KitDto {
@@ -323,10 +338,20 @@ pub fn list(app_data: &Path) -> Result<KitsView, String> {
     } else {
         BUNDLED_ID.to_string()
     };
+    // A file already there, even a broken one, is never written over by Add.
+    let starters = STARTERS
+        .iter()
+        .filter(|(id, _)| user_path(app_data, id).is_ok_and(|p| !p.exists()))
+        .map(|(_, text)| {
+            let kit = wugs_kit::parse(text).expect("the starter kits parse (tested)");
+            StarterView { id: kit.id, name: kit.name, subtitle: kit.subtitle, summary: kit.bundle.map(|b| b.summary).unwrap_or_default() }
+        })
+        .collect();
     Ok(KitsView {
         active,
         kits,
         broken,
+        starters,
     })
 }
 
@@ -481,13 +506,22 @@ pub fn delete(app_data: &Path, id: &str) -> Result<KitsView, String> {
 /// Install a kit file someone shared. It is checked before it is copied,
 /// and never replaces an installed kit.
 pub fn install(app_data: &Path, file: &Path) -> Result<KitEntry, String> {
-    let text = read_capped(file)?;
-    let kit = wugs_kit::parse(&text).map_err(|p| problems_text(&p))?;
+    install_text(app_data, &read_capped(file)?)
+}
+
+/// Install one of the starter kits by its id.
+pub fn add_starter(app_data: &Path, id: &str) -> Result<KitEntry, String> {
+    let (_, text) = STARTERS.iter().find(|(k, _)| *k == id).ok_or_else(|| format!("no starter kit {id:?}"))?;
+    install_text(app_data, text)
+}
+
+fn install_text(app_data: &Path, text: &str) -> Result<KitEntry, String> {
+    let kit = wugs_kit::parse(text).map_err(|p| problems_text(&p))?;
     let path = user_path(app_data, &kit.id)?;
     if reserved(&kit.id) || path.exists() {
         return Err(format!("A kit with the id {:?} is already installed. Delete it first, or change kit.id in the file.", kit.id));
     }
-    write_atomic(&path, &text)?;
+    write_atomic(&path, text)?;
     Ok(KitEntry {
         kit: KitDto::from(&kit),
         bundled: false,

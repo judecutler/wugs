@@ -5,7 +5,7 @@
 // read-only; "Duplicate" makes an editable copy. A kit's wug (its `[wug]`)
 // is picked here too, with a live preview.
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { errorText, kitCode, kitDelete, kitDuplicate, kitInspect, kitInstall, kitSave, kitSaveCode, kitShare, type KitEntry, type KitFileView, type KitsView } from "../api";
+import { errorText, kitAddStarter, kitCode, kitDelete, kitDuplicate, kitInspect, kitInstall, kitSave, kitSaveCode, kitShare, type KitEntry, type KitFileView, type KitsView } from "../api";
 import { emptyState, h } from "../dom";
 import { bundleLines, describeLayout, kitFileLines, kitNotes, withoutPanel, type Kit } from "../kits/logic";
 import { accessoryColour, paint, SLOTS, wear, wornIn } from "../kits/wug-picker";
@@ -142,6 +142,7 @@ export const kitsPanel: PanelDef = {
           h("button", { type: "button", textContent: "Install a kit file…", disabled: busy, onclick: () => void install() }),
         ),
         ...(pending === null ? [] : [installScreen(pending.path, pending.view)]),
+        ...(view.starters.length === 0 ? [] : [starterList(view)]),
         ...(view.broken.length === 0 ? [] : [brokenList(view)]),
         ...(entry === null ? [] : [editor(entry)]),
       );
@@ -217,6 +218,38 @@ export const kitsPanel: PanelDef = {
         input,
         h("button", { type: "button", textContent: "Make copy", disabled: busy, onclick: () => void go() }),
         h("button", { type: "button", textContent: "Cancel", onclick: () => ((duplicating = null), draw()) }),
+      );
+    }
+
+    /** Kits wugs offers but does not build in; adding one makes it the person's own. */
+    function starterList(view: KitsView) {
+      return h(
+        "section",
+        { className: "kit-starters" },
+        h("h3", { textContent: "Starter kits" }),
+        h("p", { className: "kit-note", textContent: "Ready-made kits you can add and then change as you like." }),
+        ...view.starters.map((s) =>
+          h(
+            "div",
+            { className: "kit-starter" },
+            h("span", { className: "kit-name", textContent: s.name }),
+            h("span", { className: "kit-sub", textContent: s.subtitle }),
+            h("button", {
+              type: "button",
+              textContent: "Add",
+              ariaLabel: `Add ${s.name}`,
+              disabled: busy,
+              onclick: () =>
+                void act(async () => {
+                  const made = await kitAddStarter({ id: s.id });
+                  selected = made.kit.id;
+                  await reloadKits();
+                  showToast({ tone: "info", lines: [`Added ${made.kit.name}. Press Use to switch to it; your project stays the same.`] });
+                }),
+            }),
+            h("p", { className: "kit-note", textContent: s.summary }),
+          ),
+        ),
       );
     }
 

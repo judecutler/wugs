@@ -40,6 +40,12 @@ wugs comes with three kits: **Tongues** for fieldwork (recordings, transcription
 
 Your project stays open and nothing in it changes. Only the panels and their arrangement change, and each kit remembers its own arrangement. You can also press **Ctrl+K** and type "switch". **Manage kits…** in the same menu opens the Kits panel, where you can make your own kit.
 
+### Add a starter kit
+
+Some kits are ready-made but not built in. In the Kits panel, under **Starter kits**, press **Add**, then **Use**. The kit is then yours: rename it, change its tools and arrangement, share it or delete it. After you delete it, wugs offers it again.
+
+**Typology** compares your language with others. The Typology panel sits in the middle with Grambank's and WALS's questions and how related languages answer them. Beside it are word order and affixes counted in your own texts, the sounds beside PHOIBLE's, and word lists compared with other languages.
+
 ### Share a kit as one file
 
 In the Kits panel, press **Save as a file…** beside a kit. wugs saves one `.wugskit` file with the kit and its example project. You can put it on a USB stick or a shared drive, or send it by email. To install a kit file, press **Install a kit file…**. Before anything is installed, wugs shows what the kit holds, what it relies on, and whether the file was damaged on the way. Kit files are not signed yet, so install kits only from people you trust.

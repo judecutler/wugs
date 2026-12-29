@@ -507,6 +507,7 @@ const LEXICON = [
       ...(window.__WUGS_SCREENS__.glyphs ? [{ kit: window.__WUGS_SCREENS__.glyphs, bundled: true }] : []),
       { kit: sprint, bundled: false },
     ],
+    starters: window.__WUGS_SCREENS__.typology ? [{ id: window.__WUGS_SCREENS__.typology.id, name: window.__WUGS_SCREENS__.typology.name, subtitle: window.__WUGS_SCREENS__.typology.subtitle, summary: window.__WUGS_SCREENS__.typology.bundle.summary }] : [],
     broken: [{ file: "old-transcription.toml", problems: ["line 14, column 1: unknown section [scripts]; kits cannot carry scripts", "line 3, column 6: id must be letters, digits, dots and dashes"] }],
   };
   const kitCode = ({ id }) =>
@@ -1200,6 +1201,12 @@ const LEXICON = [
       sources: ["Segment the recording › Split, merge, and nudge"],
     }),
     kit_code: kitCode,
+    kit_add_starter: ({ id }) => {
+      const entry = { kit: window.__WUGS_SCREENS__.typology, bundled: false };
+      kitsView.starters = kitsView.starters.filter((s) => s.id !== id);
+      kitsView.kits.push(entry);
+      return entry;
+    },
     kit_set_active: ({ id }) => ((kitsView.active = id), null),
     capture_reset: () => 0,
     capture_recovered_list: () => [{ id: "take-20261108-1742", bytes: 5_760_044, durationMs: 60_000, modifiedMs: DAY - 20 * 3600_000 }],

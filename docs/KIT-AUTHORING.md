@@ -13,7 +13,7 @@ A kit is one text file, a `kit.toml` manifest in [TOML](https://toml.io) format.
 - where each panel starts in the workspace, and which tabs start in front
 - the kit's wug, if it has one: the mascot in the top bar and on empty panels
 
-The built-in Tongues kit is [`kits/tongues/kit.toml`](../kits/tongues/kit.toml). Read it as a second example.
+The built-in Tongues kit is [`kits/tongues/kit.toml`](../kits/tongues/kit.toml). Read it as a second example. [`kits/typology/kit.toml`](../kits/typology/kit.toml) is a shorter one: a starter kit that anyone can add from the Kits panel and then change.
 
 A kit file may not contain a `[scripts]` section. wugs refuses to install a kit with scripts, so installing a kit file is safe.
 

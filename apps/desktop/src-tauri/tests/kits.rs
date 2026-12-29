@@ -355,3 +355,37 @@ fn a_kit_travels_as_a_wugskit_with_its_example_project() {
     // Built-in kits can be shared too.
     assert!(kits::share_file(&dir, SCROLLS_ID, &out).unwrap().ends_with(".wugskit"));
 }
+
+#[test]
+fn a_starter_kit_is_added_as_the_persons_own_and_offered_until_then() {
+    let d = app_data();
+    let before = kits::list(&d).unwrap();
+    assert_eq!(before.starters.len(), kits::STARTERS.len());
+    for (id, text) in kits::STARTERS {
+        // Every starter parses, is what its id says and is no built-in kit.
+        assert_eq!(wugs_kit::parse(text).unwrap().id, id);
+        assert!(kits::built_in(id).is_none());
+    }
+    let id = kits::STARTERS[0].0;
+    let made = kits::add_starter(&d, id).unwrap();
+    assert!(!made.bundled);
+    assert_eq!(kits::code(&d, id).unwrap(), kits::STARTERS[0].1, "the file as written, comments and all");
+    let after = kits::list(&d).unwrap();
+    assert!(after.starters.iter().all(|s| s.id != id));
+    assert!(after.broken.is_empty());
+
+    // It is theirs: used, edited, never written over by a second Add, shared, deleted, offered again.
+    kits::set_active(&d, id).unwrap();
+    let mut kit = made.kit.clone();
+    kit.name = "Our typology".into();
+    kits::save(&d, id, &kit).unwrap();
+    assert!(kits::add_starter(&d, id).unwrap_err().contains("already installed"));
+    assert_eq!(kits::list(&d).unwrap().kits.last().unwrap().kit.name, "Our typology");
+    let out = app_data();
+    let file = kits::share_file(&d, id, &out).unwrap();
+    let friend = app_data();
+    assert_eq!(kits::install_file(&friend, std::path::Path::new(&file)).unwrap().kit.name, "Our typology");
+    let gone = kits::delete(&d, id).unwrap();
+    assert_eq!(gone.starters.len(), kits::STARTERS.len());
+    assert!(kits::add_starter(&d, "nobody.knows").is_err());
+}
