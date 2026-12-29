@@ -67,6 +67,7 @@ enabled = [                        # Conflicts, Devices and Kits are platform pa
   "orthography",                   # a track in another spelling (IPA) by an orthography profile; not placed either
   "assist",                        # speech assist: machine phone transcription
   "people",                        # speakers and what each agreed to (optional)
+  "gather",                        # texts from web sites, looked over before they are added; not placed
 ]
 
 [layout]                           # the workspace a fresh install starts with; Reset layout returns here.

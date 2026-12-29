@@ -1064,6 +1064,21 @@ wugs reads each article as plain text from Wikipedia over the internet and bring
 
 For a larger ready-made corpus, the Leipzig Corpora Collection (corpora.uni-leipzig.de) offers news, web and Wikipedia sentences for hundreds of languages, from 10,000 to a million sentences each. Download a corpus, unpack it, and import its `…-sentences.txt` with **Import a file…**. Tatoeba's sentence exports for a language import the same way.
 
+### Gather texts from web sites
+
+When you know sites that publish in the language, such as a newspaper, a ministry or a blog, wugs can read their pages for you. Open the **Gather from the web** panel (**Settings**, then **Closed panels**, or press **Ctrl+K** and type "gather").
+
+1. Type the sites, one per line. To gather from one part of a site, give the address of a page that links to it.
+2. Choose how many new pages you want and how long wugs waits between two pages of one site. Press **Start**.
+3. Keep working. wugs reads in the background. If you close wugs, press **Start again** later and it goes on from there.
+4. When it is done, look the pages over. Press **Add** to turn the ticked pages into texts.
+
+Nothing enters the project until you press **Add**. wugs ticks the pages that are new and read like the texts you already have. It learns your language's spelling from the project itself, so it needs a few pages of text first. It can take a closely related language for yours. Look at **Not sure** and **Another language** too, and open an address in your browser when in doubt. In each page, wugs leaves out paragraphs in another language and lines the site repeats on many pages, and it says how many.
+
+Each text keeps its address, the site, the author and date if the page gives them, the licence, and the day it was read. A page that names no licence is marked restricted. You can study it, but ask the site before you publish from it.
+
+wugs obeys the rules a site sets for programs (robots.txt), stays on the sites you name, and asks for one page at a time. Some sites close all their pages to programs; wugs then adds nothing from them.
+
 ### Use a separate text as the translation
 
 A translation you have as a separate file, such as a published translation of a story or the other side of a parallel text, can become a text's translation line. Import it as a text of its own (a plain-text file is enough), then select the original text and click **Pair with a translation…** next to **Export…**. Choose the text that translates it and click the button under it.

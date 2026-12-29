@@ -39,6 +39,7 @@ enabled = [
   "topics",                        # sentences filed under grammar topics, copied as numbered examples; not placed
   "lexicon",                       # the corpus vocabulary
   "transcribe",                    # read and correct the text sentence by sentence
+  "gather",                        # texts from web sites, looked over before they are added; not placed
 ]
 
 [layout]

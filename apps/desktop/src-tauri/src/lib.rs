@@ -57,6 +57,7 @@ pub mod gloss_types;
 pub mod identity;
 pub mod interchange;
 pub mod kits;
+pub mod langid;
 pub mod packages;
 pub mod publish;
 pub mod layout;
@@ -74,6 +75,7 @@ pub mod phon_accuracy;
 pub mod field_sessions;
 pub mod plaintext;
 pub mod replace;
+pub mod webgather;
 pub mod website;
 pub mod speech_dataset;
 pub mod spelling;
@@ -666,6 +668,43 @@ async fn wikipedia_import(s: State<'_, SessionThread>, wiki: String, titles: Vec
     let base = wikipedia::base_of(&wiki)?;
     let (articles, missing) = tauri::async_runtime::spawn_blocking(move || wikipedia::fetch(&base, &titles, random)).await.map_err(|e| e.to_string())??;
     s.run(move |s| wikipedia::import(s, &wiki, &articles, &missing, &date))
+}
+
+#[tauri::command(async)]
+fn web_view(s: State<SessionThread>, g: State<webgather::Gathering>) -> Result<webgather::JobView, String> {
+    Ok(g.view(&s.run(session::project_root)?))
+}
+
+#[tauri::command(async)]
+fn web_start(s: State<SessionThread>, g: State<webgather::Gathering>, seeds: Vec<String>, max_pages: usize, delay_seconds: u64, today: String) -> Result<webgather::JobView, String> {
+    g.start(&s.run(session::project_root)?, &seeds, max_pages, delay_seconds, &today)
+}
+
+#[tauri::command(async)]
+fn web_stop(g: State<webgather::Gathering>) {
+    g.stop();
+}
+
+#[tauri::command(async)]
+fn web_clear(s: State<SessionThread>, g: State<webgather::Gathering>) -> Result<webgather::JobView, String> {
+    g.clear(&s.run(session::project_root)?)
+}
+
+#[tauri::command]
+async fn web_review(s: State<'_, SessionThread>) -> Result<webgather::Review, String> {
+    let (root, passages, here) = s.run(|s| Ok((session::project_root(s)?, langid::passages(session::project(s)?)?, webgather::sources(s)?)))?;
+    tauri::async_runtime::spawn_blocking(move || webgather::review(&webgather::pages(&root), langid::Model::learn(&passages).as_ref(), &here)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn web_import(s: State<'_, SessionThread>, urls: Vec<String>) -> Result<webgather::Added, String> {
+    let (root, passages) = s.run(|s| Ok((session::project_root(s)?, langid::passages(session::project(s)?)?)))?;
+    let at = root.clone();
+    let (pages, model) = tauri::async_runtime::spawn_blocking(move || (webgather::pages(&at), langid::Model::learn(&passages))).await.map_err(|e| e.to_string())?;
+    s.run(move |s| {
+        session::require_root(s, &root)?;
+        webgather::import(s, &pages, model.as_ref(), &urls.into_iter().collect())
+    })
 }
 
 /// The speakers' details (People panel) over the transcription tracks, for "Speakers by detail".
@@ -2801,6 +2840,7 @@ pub fn run() {
         .manage(drops::Drops::default())
         .manage(updater::Staged::default())
         .manage(assist::Downloads::default())
+        .manage(webgather::Gathering::default())
         .manage(feedback::Sending::default())
         .manage(assist::Worker::spawn())
         .setup(|app| {
@@ -2906,6 +2946,12 @@ pub fn run() {
         track_speakers,
         export_typology,
         wikipedia_import,
+        web_view,
+        web_start,
+        web_stop,
+        web_clear,
+        web_review,
+        web_import,
         word_sketch,
         readings,
             save_reading,

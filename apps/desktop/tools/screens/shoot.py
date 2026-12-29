@@ -68,6 +68,7 @@ PANELS = [
     ("orthography", "Orthography"),
     ("assist", "Speech assist"),
     ("people", "People"),
+    ("gather", "Gather from the web"),
     ("conflicts", "Conflicts"),
     ("devices", "Devices"),
     ("kits", "Kits"),
@@ -584,6 +585,17 @@ def main():
             run.page.locator(".kit-prepare:not([disabled])").wait_for()
             run.page.locator(".kit-prepare").scroll_into_view_if_needed()
             run.shot("state-kit-sharing", run.page.locator(".panel-kits"))
+            # Sites named, read in the background, looked over, then added (roadmap 75).
+            run.front("gather", "Gather from the web")
+            gt = run.page.locator(".panel-gather")
+            gt.locator("textarea").fill("news.example.org")
+            gt.locator(".gt-start").click()
+            gt.locator(".gt-pages li").first.wait_for()
+            if gt.locator(".gt-add").inner_text() != "Add 2 pages (1,232 words)":
+                failures.append(f"Gather: ticked at first: {gt.locator('.gt-add').inner_text()}")
+            run.shot("state-gather", gt)
+            gt.locator(".gt-add").click()
+            gt.locator(".gt-pages .gt-note", has_text="Already in the project").first.wait_for()
             # A kit from an index: updated with one press, its card then says installed (roadmap 37).
             run.front("packages", "Packages")
             pk = run.page.locator(".panel-packages")

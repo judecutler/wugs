@@ -756,6 +756,12 @@ export const corpusTracks = () => invoke<{ id: string; name: string }[]>("corpus
 /** Each transcription track with a speaker (People panel) and that speaker's details. */
 export const trackSpeakers = () => invoke<[string, [string, string][]][]>("track_speakers");
 export const speakerValues = () => invoke<[string, [string, number][]][]>("speaker_values");
+export const webView = () => invoke<import("./gather/logic").Job>("web_view");
+export const webStart = (args: { seeds: string[]; maxPages: number; delaySeconds: number; today: string }) => invoke<import("./gather/logic").Job>("web_start", args);
+export const webStop = () => invoke<void>("web_stop");
+export const webClear = () => invoke<import("./gather/logic").Job>("web_clear");
+export const webReview = () => invoke<import("./gather/logic").Review>("web_review");
+export const webImport = (args: { urls: string[] }) => invoke<{ text: string | null; lines: string[] }>("web_import", args);
 export const wikipediaImport = (args: { wiki: string; titles: string[]; random: number; date: string }) => invoke<{ text: string | null; lines: string[] }>("wikipedia_import", args);
 /** Bring in a CSV or TSV of document metadata, one row per text. */
 export const importMetadata = (args: { path: string }) => invoke<import("./metadata/logic").MetaImport>("import_metadata", args);
