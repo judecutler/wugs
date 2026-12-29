@@ -151,7 +151,7 @@ THEME = None
 def init_script(auto_open):
     flag = "true" if auto_open else "false"
     return (
-        f"window.__WUGS_SCREENS__ = {{ autoOpen: {flag}, theme: {json.dumps(THEME)}, kit: {json.dumps(bundled_kit())}, scrolls: {json.dumps(bundled_kit('scrolls'))}, glyphs: {json.dumps(bundled_kit('glyphs'))}, land: {json.dumps((HERE.parents[3] / "datasets" / "naturalearth" / "land-110m.path").read_text().strip())} }};\n"
+        f"window.__WUGS_SCREENS__ = {{ autoOpen: {flag}, theme: {json.dumps(THEME)}, kit: {json.dumps(bundled_kit())}, scrolls: {json.dumps(bundled_kit('scrolls'))}, glyphs: {json.dumps(bundled_kit('glyphs'))}, typology: {json.dumps(bundled_kit('typology'))}, land: {json.dumps((HERE.parents[3] / "datasets" / "naturalearth" / "land-110m.path").read_text().strip())} }};\n"
         + (HERE / "fixtures.js").read_text()
         + "\n"
         + (HERE / "mock-tauri.js").read_text()
@@ -571,6 +571,20 @@ def main():
             run.shot("state-kit-bundle", run.page.locator(".panel-kits"))
             if run.page.locator(".panel-kits .kit-bundle li").count() == 0:
                 failures.append("a built-in kit did not show itself as a package")
+            # The starter kit (roadmap 40): added as one's own, then used like any kit.
+            run.page.locator(".panel-kits .kit-starters").scroll_into_view_if_needed()
+            run.shot("state-kit-starters", run.page.locator(".panel-kits"))
+            run.page.locator(".panel-kits .kit-starter button", has_text="Add").click()
+            run.page.locator(".panel-kits .kit-list li", has_text="Typology").wait_for()
+            if run.page.locator(".panel-kits .kit-starters").count() != 0:
+                failures.append("the starter kit was still offered after it was added")
+            run.page.locator(".panel-kits .kit-list li", has_text="Typology").locator("button", has_text="Use").click()
+            run.page.locator(".panel-typology:visible").wait_for()
+            run.page.wait_for_timeout(900)
+            run.shot("state-typology-kit")
+            run.page.click(".kit-switcher")
+            run.page.locator(".menu-list [role=menuitemradio]", has_text="Scrolls").click()
+            run.page.wait_for_timeout(900)
             # Frequencies (Scrolls): a row opens the Concordance on that word.
             run.front("frequencies", "Frequencies")
             run.page.wait_for_timeout(400)

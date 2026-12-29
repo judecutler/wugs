@@ -1,0 +1,59 @@
+# Typology: the first starter kit (roadmap 40). It is not built into the app
+# like Tongues, Scrolls and Glyphs: the Kits panel's Starter kits offers it,
+# and Add installs this very file the way a kit from a friend is installed.
+# So it is yours to change afterwards, and it shows what a custom kit can be.
+
+[package]                          # the kit as a shareable package (docs/design/BUNDLES.md)
+type = "kit"
+license = "MPL-2.0"
+source = "https://github.com/judecutler/wugs"
+
+[bundle]
+authors = ["The wugs project"]
+summary = "Answer Grambank and WALS for your language, see how its relatives answer, and count the evidence in your own texts."
+
+[kit]
+id = "org.wugs.typology"
+name = "Typology"
+subtitle = "Comparison"
+version = "0.0.1"
+description = "Compare a language with the rest of the world: its grammar features beside its relatives', its sounds beside PHOIBLE's, and word order and affixes counted in your own texts."
+
+[tools]                            # panels this kit offers; Conflicts, Devices and Kits are always offered.
+enabled = [
+  "typology",                      # Grambank and WALS: answers, relatives, maps, languages like ours
+  "wordorder",                     # orders counted in parsed sentences, suggested as WALS and Grambank answers
+  "affixes",                       # affix order, and the Grambank features the glosses show
+  "sounds",                        # the inventory beside PHOIBLE's and its relatives'
+  "compare",                       # word lists of other languages: distances, correspondences, a tree
+  "elicit",                        # Swadesh and other concept lists, the material for comparison
+  "sentences",                     # prompts for the constructions a questionnaire asks about
+  "texts",                         # the project's language and its texts; CLDF export
+  "lexicon",
+  "concordance",                   # look for a construction in the texts
+  "topics",                        # sentences filed under grammar topics
+  "search",
+  "interlinear",                   # the texts, glossed
+  "gloss",
+  "sentence",                      # tags and trees, which word order is counted from
+]
+
+[layout]
+panels = [
+  { panel = "typology" },
+  { panel = "texts", place = "left", of = "typology", width = 260 },
+  { panel = "wordorder", place = "right", of = "typology", width = 440 },
+  { panel = "affixes", place = "tab", of = "wordorder" },
+  { panel = "sounds", place = "tab", of = "wordorder" },
+  { panel = "compare", place = "tab", of = "wordorder" },
+  { panel = "interlinear", place = "below", of = "typology", height = 300 },
+  { panel = "concordance", place = "tab", of = "interlinear" },
+  { panel = "sentence", place = "tab", of = "interlinear" },
+  { panel = "gloss", place = "tab", of = "interlinear" },
+  { panel = "elicit", place = "tab", of = "interlinear" },
+]
+active = ["texts", "typology", "wordorder", "interlinear"]
+
+[wug]
+body = "#b98bd0"
+accessories = ["monocle", "scroll"]   # a close look, and the questionnaire
