@@ -10,6 +10,7 @@ import gzip
 import io
 import json
 import random
+import re
 import sys
 import tarfile
 import tempfile
@@ -204,22 +205,33 @@ def tables_for_python_and_r_are_written(app, files):
 
 
 @step
+def a_recordings_card_shows_its_length(app, files):
+    says = app.run("const m = await show('media'); return until(() => [...m.querySelectorAll('.bin-time')].map((x) => x.textContent).find((x) => x !== ''), 'the length');")
+    check(re.fullmatch(r"\d+:\d\d", says), says)
+
+
+@step
 def every_panel_opens_in_every_kit(app, files):
     ids = app.run("return Object.keys((await import('/src/panels/registry.ts')).PANELS);")
-    seen, blank = set(), []
+    seen, blank, broken = set(), [], []
     for kit in ["org.wugs.scrolls", "org.wugs.glyphs", "org.wugs.tongues"]:
         app.run("const w = await import('/src/kits/workspace.ts'); await w.useKit(args[0], false); await wait(500);", kit)
         for i in ids:
             shown = app.run(
                 """const { SHOW_PANEL } = await import('/src/panels/panel.ts'); window.dispatchEvent(new CustomEvent(SHOW_PANEL, { detail: args[0] })); await wait(150);
-                const e = document.querySelector('.panel-' + args[0]); if (!e || !e.offsetParent) return null; for (let n = 0; n < 60 && e.innerText.trim().length < 3; n++) await wait(150); return e.innerText.trim().length;""",
+                const e = document.querySelector('.panel-' + args[0]); if (!e || !e.offsetParent) return null; for (let n = 0; n < 60 && e.innerText.trim().length < 3; n++) await wait(150);
+                // A field the page and the backend name differently shows up as one of these.
+                return [e.innerText.trim().length, [...e.innerText.matchAll(/.*(NaN|\\bundefined\\b|\\[object ).*/g)].map((m) => m[0])];""",
                 i,
             )
             if shown is not None:
+                shown, odd = shown
+                broken += [(i, x) for x in odd]
                 seen.add(i)
                 if shown < 3:
                     blank.append((kit, i))
     check(not blank, f"nothing in {blank}")
+    check(not broken, broken)
     check(seen == set(ids), f"never shown: {sorted(set(ids) - seen)}")
 
 

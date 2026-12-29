@@ -30,7 +30,7 @@ pub struct Located {
 }
 
 #[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase", tag = "state")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "state")]
 pub enum Overview {
     /// The waveform, `POINTS` long, in 16-bit sample values.
     Ready { duration_ms: f64, mins: Vec<i16>, maxs: Vec<i16> },
@@ -108,7 +108,10 @@ mod tests {
         crate::sample::open_sample(&mut s, &dir, "tester").unwrap();
         let src = session::list_sources(&mut s).unwrap()[0].id.clone();
         let at = locate(&mut s, &src).unwrap().expect("audio here");
-        match overview(&at).unwrap() {
+        let made = overview(&at).unwrap();
+        let sent = serde_json::to_value(&made).unwrap();
+        assert!(sent["durationMs"].as_f64().is_some_and(|d| d > 1000.0), "the panel reads its length by this name: {:?}", sent.as_object().map(|o| o.keys().collect::<Vec<_>>()));
+        match made {
             Overview::Ready { duration_ms, mins, maxs } => {
                 assert!(duration_ms > 1000.0);
                 assert_eq!(mins.len(), POINTS);
