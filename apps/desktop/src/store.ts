@@ -116,6 +116,14 @@ export async function selectText(textId: string) {
   await fetchText(textId, selectSeq);
 }
 
+/** No text on screen: the one that was is gone. */
+export function clearText() {
+  selectSeq += 1;
+  if (state.kind !== "open") return;
+  setState({ ...state, text: null });
+  selectSegment(null);
+}
+
 /** A refresh of the selected text: loses to any newer selection. */
 export async function refreshText() {
   if (state.kind !== "open" || state.text === null) return;

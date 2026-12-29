@@ -531,6 +531,7 @@ const LEXICON = [
     webPage(4, { title: "Budget statement", reads: "no", sample: "The committee shall transmit the annual budget to the chamber." }),
     webPage(5, { title: "Naku", reads: "unsure", words: 60 }),
   ];
+  const goneTexts = [];
   const kitCode = ({ id }) =>
     id === sprint.id
       ? `[kit]\nid = "word-list-sprint"\nname = "Word-list sprint"\nsubtitle = "Elicitation"\nversion = "0.2.0"\ndescription = "Just the word lists, the lexicon and who said what."\n\n[tools]\nenabled = ["elicit", "lexicon", "search", "people"]\n\n[layout]\npanels = [\n  { panel = "elicit" },\n  { panel = "lexicon", place = "right", of = "elicit", width = 420 },\n  { panel = "search", place = "tab", of = "lexicon" },\n  { panel = "people", place = "below", of = "elicit", height = 240 },\n]\nactive = ["elicit"]\n\n[wug]\nbody = "#7a6cd8"\naccessories = ["crown", "scroll", "glasses"]\ncolours = { crown-shape = "#ffd135" }\n`
@@ -773,7 +774,17 @@ const LEXICON = [
       sourceId === "src-fox"
         ? { durationMs: 20000, sampleRate: 16000, channels: 1, peakDb: -0.0, rmsDb: -21.4, floorDb: -33.0, speechDb: -15.2, clips: 4, clipTimesMs: [7420, 7480, 9010, 12300] }
         : { durationMs: 20000, sampleRate: 16000, channels: 1, peakDb: -4.1, rmsDb: -26.0, floorDb: -61.5, speechDb: -18.3, clips: 0, clipTimesMs: [] },
-    list_texts: () => texts,
+    list_texts: () => [...texts],
+    rename_text: ({ textId, title }) => ((texts.find((t) => t.id === textId).title = title), null),
+    delete_texts: ({ textIds }) => {
+      for (const id of textIds) goneTexts.unshift(...texts.splice(texts.findIndex((t) => t.id === id), 1));
+      return null;
+    },
+    restore_texts: ({ textIds }) => {
+      for (const id of textIds) texts.push(...goneTexts.splice(goneTexts.findIndex((t) => t.id === id), 1));
+      return null;
+    },
+    deleted_texts: () => goneTexts.map(({ id, title, segments }) => ({ id, title, segments })),
     link_recording: () => null,
     concordance_query: () => ({
       total: 1,

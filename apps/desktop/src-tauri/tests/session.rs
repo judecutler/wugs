@@ -906,3 +906,48 @@ fn only_the_apps_own_origin_may_use_the_microphone() {
     assert!(!capture::is_app_origin(&url("http://localhost:1421/"), Some(&dev)));
     assert!(!capture::is_app_origin(&url("http://127.0.0.1:1420/"), Some(&dev)));
 }
+
+#[test]
+fn a_deleted_text_leaves_every_list_and_comes_back_whole() {
+    let (_a, mut s) = created("prs_Alice");
+    let (_b, mut other) = created("prs_Bob");
+    let p = s.as_mut().unwrap();
+    let tier = p.add_tier("utterance", "time-aligned", Some("transcription"), None).unwrap().0;
+    let (text, _) = p.import_written_text("Fox", &tier, &["kesiler tuna"]).unwrap();
+    let (kept, _) = p.import_written_text("Well", &tier, &["lomi rape"]).unwrap();
+    let seg = p.proj.ordered_children("text", &text, "segment").unwrap().remove(0);
+    let (tokens, _) = p.tokenize(&text, &seg, &["kesiler", "tuna"]).unwrap();
+    let morph = |surface: &str, kind: &str, gloss: &str| wugs_core::MorphSpec { surface: surface.into(), morph_type: kind.into(), gloss: Some(gloss.into()), ..Default::default() };
+    p.apply_analysis(&text, &tokens[0], &[morph("kesi", "root", "dog"), morph("ler", "suffix", "PL")]).unwrap();
+    p.add_segment_note(&text, &seg, "ask about kesi").unwrap();
+    // An open conflict inside the text: two devices glossed the same morph.
+    pull(&mut other, &s);
+    let m = s.as_ref().unwrap().proj.members(&tokens[0]).unwrap().remove(0);
+    s.as_mut().unwrap().set_gloss(&text, &m, "hound", None).unwrap();
+    other.as_mut().unwrap().set_gloss(&text, &m, "wolf", None).unwrap();
+    pull(&mut s, &other);
+
+    let found = |s: &mut Session, q: &str| session::search(s, q, SearchScope::All).unwrap().len();
+    let guess = |s: &mut Session| s.as_ref().unwrap().morph_inventory().unwrap().guess("kesiler").len();
+    assert_eq!((found(&mut s, "kesiler"), found(&mut s, "ask"), guess(&mut s)), (2, 1, 1), "before");
+    assert_eq!(s.as_ref().unwrap().proj.open_conflict_count().unwrap(), 1);
+
+    s.as_mut().unwrap().delete_texts(&[text.clone()]).unwrap();
+    assert_eq!(session::list_texts(&mut s).unwrap().iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), [kept.as_str()]);
+    assert_eq!((found(&mut s, "kesiler"), found(&mut s, "ask"), found(&mut s, "Fox"), guess(&mut s)), (0, 0, 0, 0), "after");
+    let proj = &s.as_ref().unwrap().proj;
+    assert_eq!((proj.open_conflict_count().unwrap(), proj.open_conflicts().unwrap().len()), (0, 0));
+    assert!(session::get_text(&mut s, &text).is_err());
+    let gone = session::deleted_texts(&mut s).unwrap();
+    assert_eq!((gone.len(), gone[0].title.as_str(), gone[0].segments), (1, "Fox", 1));
+    // Not twice, and nothing that is not a text.
+    assert!(s.as_mut().unwrap().delete_texts(&[text.clone()]).is_err());
+    assert!(s.as_mut().unwrap().delete_texts(&[kept.clone(), seg.clone()]).is_err());
+    assert_eq!(session::list_texts(&mut s).unwrap().len(), 1, "a refused list deletes none of it");
+
+    s.as_mut().unwrap().restore_texts(&[text.clone(), kept.clone()]).unwrap();
+    assert_eq!((found(&mut s, "kesiler"), found(&mut s, "ask"), guess(&mut s)), (2, 1, 1), "back");
+    let proj = &s.as_ref().unwrap().proj;
+    assert_eq!((proj.open_conflict_count().unwrap(), proj.open_conflicts().unwrap().len()), (1, 1));
+    assert_eq!(session::list_texts(&mut s).unwrap().len(), 2);
+}

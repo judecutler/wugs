@@ -172,6 +172,8 @@ impl Project {
     /// first sense (an affix by the marker it is written with), and its allomorphs.
     pub fn morph_inventory(&self) -> Result<Inventory, String> {
         let mut inv = Inventory::default();
+        // Whether a segment is still in the project: it and its text live.
+        let mut there: BTreeMap<String, bool> = BTreeMap::new();
         for morph in self.proj.entities_of_kind("morph")? {
             let mut token = None;
             for (field, value) in self.proj.fields_of(&morph)? {
@@ -179,7 +181,18 @@ impl Project {
                     token = value.as_str().map(str::to_string);
                 }
             }
-            if token.as_deref().is_none_or(|t| self.proj.is_tombstoned(t).unwrap_or(true)) {
+            let Some(token) = token.filter(|t| !self.proj.is_tombstoned(t).unwrap_or(true)) else { continue };
+            let segment = self.proj.field_str(&token, "segment")?.unwrap_or_default();
+            let live = match there.get(&segment) {
+                Some(l) => *l,
+                None => {
+                    let gone = |id: &str| self.proj.is_tombstoned(id);
+                    let l = !gone(&segment)? && !self.proj.field_str(&segment, "text")?.map(|t| gone(&t)).transpose()?.unwrap_or(false);
+                    there.insert(segment, l);
+                    l
+                }
+            };
+            if !live {
                 continue;
             }
             let spec = self.morph_spec(&morph)?;
