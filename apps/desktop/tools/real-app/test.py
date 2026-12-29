@@ -108,7 +108,7 @@ def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, file
         if (off() !== 0) throw new Error(`the names are ${off()} px from their tracks`);
         if (!bar.hidden) { bar.scrollTop = 9999; await wait(200); if (bar.scrollTop === 0 || off() !== 0) throw new Error(`the tracks do not scroll: ${bar.scrollTop}, ${off()}`); bar.scrollTop = 48 * s.tiers.indexOf(tier); await wait(200); }
         const spot = () => { const r = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); return `${r.top} ${r.height}`; };
-        for (let was = '', still = 0; still < 10; still = spot() === was ? still + 1 : 0) { was = spot(); await wait(100); }
+        const spots = []; for (let was = '', still = 0; still < 10; still = spot() === was ? still + 1 : 0) { was = spot(); spots.push(was); await wait(100); if (spots.length > 150) throw new Error('the track never comes to rest: ' + spots.slice(-6).join(' | ')); }
         const seen = () => { const c = t.querySelector('canvas').getBoundingClientRect(); const b = t.querySelector('.tl-lane-bar'); return { spot: spot(), canvas: [c.left, c.top, c.width, c.height], bar: [b.scrollTop, b.scrollHeight, b.clientHeight, b.hidden], rows: [...t.querySelectorAll('.tl-gutter-tier')].map((r) => [r.textContent, r.getBoundingClientRect().top]) }; };
         window.__double = [];
         for (const kind of ['mousedown', 'dblclick']) addEventListener(kind, (e) => window.__double.push([kind, e.clientX, e.clientY, e.offsetX, e.offsetY, e.target.className || e.target.tagName, seen()]), { capture: true });
