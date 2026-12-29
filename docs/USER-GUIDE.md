@@ -50,6 +50,16 @@ Some kits are ready-made but not built in. In the Kits panel, under **Starter ki
 
 In the Kits panel, press **Save as a file…** beside a kit. wugs saves one `.wugskit` file with the kit and its example project. You can put it on a USB stick or a shared drive, or send it by email. To install a kit file, press **Install a kit file…**. Before anything is installed, wugs shows what the kit holds, what it relies on, and whether the file was damaged on the way. Kit files are not signed yet, so install kits only from people you trust.
 
+### Publish a kit
+
+You can put a kit you made in a public GitHub repository, so anyone can find and install it.
+
+1. In the Kits panel, click your kit. Under **Share it**, fill in a summary, who made it, a licence and the address of its repository, such as `https://github.com/you/your-kit`. The repository does not have to exist yet.
+2. Press **Prepare to publish…** and choose where the folder goes.
+3. Open `STEPS.md` in the new folder and follow it.
+
+The folder holds the files for your repository, a readme, and an entry for the wugs index with the hash of each file. wugs sends nothing. The public index is not open yet, so keep the entry for later. People can already install the kit from your repository.
+
 ## Arrange the workspace
 
 The workspace is made of panels: Timeline, Media, Texts, Transcribe, Gloss, Lexicon, Elicit, Search, Speech assist, People, Devices, and Conflicts. Panels that share a space are stacked like pages behind binder dividers. The dividers rest as a thin coloured edge along the top of each panel and rise when you move the pointer to that edge, pushing the panel down a little so nothing is covered. Click a divider to bring its panel to the front. Drag a divider to move its panel, or drop it on another panel to stack them. wugs remembers your arrangement.

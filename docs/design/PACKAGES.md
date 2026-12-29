@@ -86,6 +86,8 @@ Updates, adjusted for field conditions:
 
 "Share" on a kit, dataset or model in wugs: sign in to GitHub (device-code flow, no password typed into wugs; Hugging Face token for models), wugs creates or updates the author's repository, tags a release, computes the hashes and opens the index pull request. Staged: first wugs writes a ready-to-publish folder with the manifest and hashes and shows the two steps to do by hand; then the GitHub flow; then Hugging Face.
 
+*Built 2026-12-29, the first stage for kits:* **Share it** and **Prepare to publish…** in the Kits panel. The index entry is `packages/<type>/<id>/<version>.json` (`wugs_package::index::Entry`: where the package lives, its tag, its commit, each file's size and SHA-256, the file-list hash and the packages it requires). The app leaves `commit` empty, because the commit exists only after the release; a listed entry must have it. `build_catalogue` makes the single catalogue file from the entries, and `read_catalogue` keeps every entry it can read and counts the rest, so an older wugs still reads a newer index.
+
 ## 6. The Packages panel
 
 One place showing the person's setup as clusters by type (kits, models per capability, datasets, integrations, plugins), each card with version, size, licence, source and an update badge. A browsable marketplace beside it: drag a card into your setup (or click Add) to download, verify and enable it; drag it out to remove. Installing a kit pulls the packages it lists as dependencies. Installed packages work offline; browsing needs the network (labelled Online).

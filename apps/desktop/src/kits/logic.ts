@@ -234,3 +234,27 @@ export function kitNotes(kit: Kit, known: (panel: string) => boolean, platform: 
   if (unknownPlaced.length > 0) notes.push(`Places panels this version does not have: ${unknownPlaced.join(", ")}.`);
   return notes;
 }
+
+export type Sharing = { license: string; source: string; authors: string[]; summary: string };
+
+/** A kit's sharing details, empty where its file has none. */
+export const sharingOf = (b: BundleInfo | undefined): Sharing => ({ license: b?.license ?? "", source: b?.source ?? "", authors: [...(b?.authors ?? [])], summary: b?.summary ?? "" });
+
+/** Names typed in one field, split at commas and semicolons. */
+export const authorsFrom = (typed: string): string[] => typed.split(/[;,]/u).map((s) => s.trim().replace(/\s+/gu, " ")).filter((s) => s !== "");
+
+/** What a kit still needs before it can be published; empty when it is ready. */
+export function publishGaps(kit: { version: string }, s: Sharing): string[] {
+  const gaps: string[] = [];
+  if (kit.version === "") gaps.push("a version");
+  if (s.authors.length === 0) gaps.push("who made it");
+  if (s.summary === "") gaps.push("a summary");
+  if (s.license === "") gaps.push("a licence");
+  if (!/^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/?$/u.test(s.source)) gaps.push("the address of its GitHub repository");
+  return gaps;
+}
+
+export const publishNote = (gaps: readonly string[]): string =>
+  gaps.length === 0
+    ? "Ready. wugs makes a folder with the files for your repository, the entry for the wugs index and the steps to follow. Nothing is sent anywhere."
+    : `To publish this kit, fill in ${gaps.length === 1 ? gaps[0]! : `${gaps.slice(0, -1).join(", ")} and ${gaps[gaps.length - 1]!}`}.`;

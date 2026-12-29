@@ -364,6 +364,11 @@ export const kitSave = (args: { id: string; kit: Kit }) => invoke<KitEntry>("kit
 export const kitSaveCode = (args: { id: string; code: string }) => invoke<KitEntry>("kit_save_code", args);
 export const kitDuplicate = (args: { source: string; name: string }) => invoke<KitEntry>("kit_duplicate", args);
 export const kitDelete = (args: { id: string }) => invoke<KitsView>("kit_delete", args);
+/** Who shares a kit, under what terms and where (publish::SharingDto). */
+export type KitSharing = { license: string; source: string; authors: string[]; summary: string };
+export const kitSetSharing = (args: { id: string; sharing: KitSharing }) => invoke<KitEntry>("kit_set_sharing", args);
+/** A folder ready to publish: the repository's files, the index entry and the steps. */
+export const kitPrepare = (args: { id: string; folder: string }) => invoke<{ folder: string; files: number; bytes: number }>("kit_prepare", args);
 export const kitAddStarter = (args: { id: string }) => invoke<KitEntry>("kit_add_starter", args);
 export const kitInstall = (args: { path: string }) => invoke<KitEntry>("kit_install", args);
 /** What installing a kit file would add, before anything is written (src-tauri/src/kits.rs). */

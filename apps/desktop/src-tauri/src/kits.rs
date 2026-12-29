@@ -233,7 +233,7 @@ impl KitDto {
     }
 }
 
-fn problems_text(problems: &[Problem]) -> String {
+pub(crate) fn problems_text(problems: &[Problem]) -> String {
     problems
         .iter()
         .map(ToString::to_string)

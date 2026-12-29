@@ -57,6 +57,7 @@ pub mod gloss_types;
 pub mod identity;
 pub mod interchange;
 pub mod kits;
+pub mod publish;
 pub mod layout;
 pub mod lexicon;
 pub mod lexicon_table;
@@ -2566,6 +2567,16 @@ fn kit_install(dir: State<AppData>, path: String) -> Result<kits::KitEntry, Stri
 }
 
 #[tauri::command]
+fn kit_set_sharing(dir: State<AppData>, id: String, sharing: publish::SharingDto) -> Result<kits::KitEntry, String> {
+    publish::set_sharing(&dir.0, &id, &sharing)
+}
+
+#[tauri::command]
+fn kit_prepare(dir: State<AppData>, id: String, folder: String) -> Result<publish::Prepared, String> {
+    publish::prepare(&dir.0, &id, std::path::Path::new(&folder))
+}
+
+#[tauri::command]
 fn kit_add_starter(dir: State<AppData>, id: String) -> Result<kits::KitEntry, String> {
     kits::add_starter(&dir.0, &id)
 }
@@ -3101,6 +3112,8 @@ pub fn run() {
             kit_delete,
             kit_install,
             kit_add_starter,
+            kit_set_sharing,
+            kit_prepare,
             kit_inspect,
             kit_share,
             kit_set_active,

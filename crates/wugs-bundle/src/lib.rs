@@ -74,7 +74,8 @@ pub struct Opened {
     pub listed: bool,
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+/// The SHA-256 of `bytes`, lowercase hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -230,6 +231,13 @@ pub struct Written {
     pub files: usize,
     pub bytes: u64,
     pub packages: usize,
+}
+
+/// Every file a kit file or package would take from `dir`, named under `prefix`.
+pub fn files_under(dir: &Path, prefix: &str) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut out = Vec::new();
+    walk(dir, prefix, &mut out)?;
+    Ok(out)
 }
 
 /// Every regular file under `dir`, as `(relative path, absolute path)`;

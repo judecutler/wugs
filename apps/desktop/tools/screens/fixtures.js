@@ -1191,7 +1191,7 @@ const LEXICON = [
     spectrogram,
     load_layout: () => null,
     save_layout: () => null,
-    kits_list: () => kitsView,
+    kits_list: () => ({ ...kitsView, kits: [...kitsView.kits] }),
     feedback_details: ({ page }) => ({ wugs: "0.1.0", os: "windows", arch: "x86_64", ...page }),
     feedback_retry: () => ({ sent: false, waiting: 0, problem: null, configured: true }),
     feedback_keep: () => "01JC0000000000000000000000",
@@ -1201,6 +1201,12 @@ const LEXICON = [
       sources: ["Segment the recording › Split, merge, and nudge"],
     }),
     kit_code: kitCode,
+    kit_set_sharing: ({ id, sharing }) => {
+      const entry = kitsView.kits.find((k) => k.kit.id === id);
+      entry.kit = { ...entry.kit, bundle: { requires: [], ...entry.kit.bundle, ...sharing } };
+      return entry;
+    },
+    kit_prepare: ({ folder }) => ({ folder: `${folder}/word-list-sprint-0.2.0-publish`, files: 1, bytes: 512 }),
     kit_add_starter: ({ id }) => {
       const entry = { kit: window.__WUGS_SCREENS__.typology, bundled: false };
       kitsView.starters = kitsView.starters.filter((s) => s.id !== id);

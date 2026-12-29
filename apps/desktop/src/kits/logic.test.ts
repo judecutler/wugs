@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { addsFor, bundleLines, describeLayout, kitNotes, placementsFrom, withoutPanel, type Kit, type Placement, type SerializedLayout, kitFileLines } from "./logic.ts";
+import { addsFor, bundleLines, describeLayout, kitNotes, placementsFrom, withoutPanel, type Kit, type Placement, type SerializedLayout, authorsFrom, kitFileLines, publishGaps, publishNote, sharingOf } from "./logic.ts";
 
 const tongues: Placement[] = [
   { panel: "timeline" },
@@ -227,4 +227,15 @@ test("every kit file in the repository names only panels this build has", () => 
     seen += 1;
   }
   assert.ok(seen >= 4);
+});
+
+test("what a kit needs before it is published", () => {
+  assert.deepEqual(authorsFrom(" Ana  Ruiz; B. Lee, "), ["Ana Ruiz", "B. Lee"]);
+  const none = sharingOf(undefined);
+  assert.deepEqual(none, { license: "", source: "", authors: [], summary: "" });
+  assert.equal(publishNote(publishGaps({ version: "" }, none)), "To publish this kit, fill in a version, who made it, a summary, a licence and the address of its GitHub repository.");
+  const full = { license: "CC-BY-4.0", source: "https://github.com/ana/kit", authors: ["Ana"], summary: "For tone." };
+  assert.deepEqual(publishGaps({ version: "1.0" }, full), []);
+  assert.match(publishNote([]), /^Ready\./u);
+  assert.equal(publishNote(publishGaps({ version: "1.0" }, { ...full, source: "https://example.com/ana/kit" })), "To publish this kit, fill in the address of its GitHub repository.");
 });

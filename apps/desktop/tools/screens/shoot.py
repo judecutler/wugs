@@ -571,6 +571,18 @@ def main():
             run.shot("state-kit-bundle", run.page.locator(".panel-kits"))
             if run.page.locator(".panel-kits .kit-bundle li").count() == 0:
                 failures.append("a built-in kit did not show itself as a package")
+            # Sharing details fill in, and only then can the kit be prepared (roadmap 54).
+            run.page.locator(".panel-kits .kit-name", has_text="Word-list sprint").click()
+            if not run.page.locator(".kit-prepare").is_disabled():
+                failures.append("a kit with no author or licence could be prepared")
+            for label, text in [("Summary", "Word lists, the lexicon and who said what."), ("Made by", "A. Tester"), ("Licence", "CC-BY-4.0"), ("Address", "https://github.com/tester/word-list-sprint")]:
+                box = run.page.locator(f".kit-sharing input[aria-label='{label}']")
+                box.fill(text)
+                box.press("Enter")
+                run.page.wait_for_timeout(150)
+            run.page.locator(".kit-prepare:not([disabled])").wait_for()
+            run.page.locator(".kit-prepare").scroll_into_view_if_needed()
+            run.shot("state-kit-sharing", run.page.locator(".panel-kits"))
             # The starter kit (roadmap 40): added as one's own, then used like any kit.
             run.page.locator(".panel-kits .kit-starters").scroll_into_view_if_needed()
             run.shot("state-kit-starters", run.page.locator(".panel-kits"))

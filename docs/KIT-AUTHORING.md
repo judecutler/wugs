@@ -240,6 +240,14 @@ In this kit:
 
 To share a kit, click **Save as a file…** beside it in the **Kits** panel. wugs writes one `.wugskit` file. The file holds the kit, its example project if it has one (`[examples]`), and the files of any packages it requires that are installed on your computer. You can also send the kit's `.toml` file on its own. There is no kit library yet.
 
+To publish a kit in your own GitHub repository, fill in **Share it** in the kit's editor: the summary, who made it, the licence and the address of the repository. These go into the kit's file as `[package]` (`license`, `source`) and `[bundle]` (`authors`, `summary`). Then click **Prepare to publish…**. wugs writes a folder named `<id>-<version>-publish` with three things:
+
+- `repository/`: `kit.toml`, the example project if there is one, a readme, and a `.gitattributes` file that stops Git from changing line endings. A changed line ending changes the file's hash.
+- `index/packages/kit/<id>/<version>.json`: the entry for the wugs index, with the size and SHA-256 of each file. The public index is not open yet.
+- `STEPS.md`: what to do by hand.
+
+If you change a published file, raise the kit's version and prepare it again. A kit under the id of a kit that comes with wugs cannot be published; duplicate it first.
+
 To install a kit file someone sent you:
 
 1. In the **Kits** panel, click **Install a kit file…**.

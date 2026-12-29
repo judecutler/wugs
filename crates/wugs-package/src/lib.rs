@@ -10,6 +10,8 @@
 //! later), so everything here is checked: path-safe ids and file names,
 //! HTTPS URLs, hex SHA-256 digests, bounded strings.
 
+pub mod index;
+
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
