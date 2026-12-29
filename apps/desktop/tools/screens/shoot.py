@@ -552,6 +552,12 @@ def main():
                 failures.append(f"From Wikipedia did not ask for the articles typed: {asked}")
             run.page.evaluate("async () => (await import('/src/store.ts')).showToast(null)")
             run.page.locator(".panel-texts button", has_text="From Wikipedia").click()
+            # Tables for Python and R.
+            run.page.evaluate("window.__WUGS_PICK__ = '/tmp/data'")
+            run.page.locator(".panel-texts button", has_text="Tables for Python and R").click()
+            run.page.wait_for_timeout(300)
+            run.shot("state-texts-tables", run.page.locator(".toast"))
+            run.page.evaluate("async () => (await import('/src/store.ts')).showToast(null)")
             # A ready-made corpus: what the file holds, then a sample of it.
             run.page.locator(".panel-texts button", has_text="From a ready-made corpus").click()
             run.page.evaluate("window.__WUGS_PICK__ = '/tmp/kanu_clean.jsonl.gz'")

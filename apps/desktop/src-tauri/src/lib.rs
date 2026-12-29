@@ -47,6 +47,7 @@ pub mod conflicts;
 pub mod consistency;
 pub mod convert;
 pub mod corpora;
+pub mod dataframes;
 pub mod corrections;
 pub mod drops;
 pub mod elicit;
@@ -2022,6 +2023,12 @@ fn export_parallel(s: State<SessionThread>, folder: String, date: String, includ
     s.run(move |s| parallel::export_parallel(s, std::path::Path::new(&folder), &date, include_restricted))
 }
 
+/// The project as tables for Python and R (`dataframes.rs`).
+#[tauri::command(async)]
+fn export_tables(s: State<SessionThread>, folder: String, date: String, include_restricted: bool) -> Result<dataframes::Tables, String> {
+    s.run(move |s| dataframes::export_tables(s, std::path::Path::new(&folder), &date, include_restricted))
+}
+
 /// A Hunspell spelling dictionary of the language (`spelling.rs`).
 #[tauri::command(async)]
 fn export_spelling(s: State<SessionThread>, folder: String, date: String) -> Result<spelling::Spelling, String> {
@@ -3172,6 +3179,7 @@ pub fn run() {
             recording_levels,
             export_spelling,
             export_parallel,
+            export_tables,
             facsimile_view,
             facsimile_add_page,
             facsimile_page_image,

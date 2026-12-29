@@ -1469,6 +1469,19 @@ Press **Spelling dictionary…** beside **Flashcards…** to give the community 
 
 Press **Parallel corpus…** beside it to hand your translated sentences to people building machine translation or alignment tools for the language. wugs writes a folder `wugs-parallel-<date>` with, for each translation language, three files named after the language codes (the project language's ISO 639-3 code, else its Glottocode, then the translation track's language; `und` when one is not set): a `.tsv` table (segment id, sentence, translation, text), the two sides as plain text one sentence a line, line for line, the form Moses, OPUS and most toolkits read, and a `.tmx` file for OmegaT, Trados and other translation memory tools. Sentences with no translation are left out and counted. Texts that are not open are left out unless **Include texts that are not open** is ticked. Check that the speakers' consent covers this use before you share or train on it; the README in the folder says so too.
 
+### Work on the project in Python or R
+
+When a question needs your own code, press **Tables for Python and R…**. wugs writes a folder `wugs-data-<date>` with a CSV table each for the texts (with their details), sentences, words, morphemes and dictionary meanings. The tables join by their ids, and the README says what every column holds.
+
+Two starter files read them, so you do not begin with an empty page:
+
+- `start.ipynb`, a notebook for Jupyter, VS Code or Google Colab (it needs pandas);
+- `start.R`, a script for R or RStudio (it needs no packages).
+
+Both list the commonest words and glosses, compare the texts, and find every sentence with a word. Change them and go on from there. They also keep words such as `NA` and `null`, which Python and R would otherwise drop as missing.
+
+The folder is a copy: nothing you do in it changes the project. Texts that are not open are left out unless **Include texts that are not open** is ticked, and what the People panel knows about speakers is never written. Check the speakers' consent before you share the files or upload them to a service such as Colab.
+
 ### Inflected forms for computational morphology
 
 Press **Inflected forms for UniMorph…** to share the language's inflection with people who build morphological analysers and inflection models (UniMorph, the SIGMORPHON shared tasks). wugs writes a folder `wugs-unimorph-<date>` holding a file named for the language's ISO 639-3 code. It has a line per form: the lemma, the form and its features, such as `kani	nikani	V;1;SG`. The forms come from two places:
