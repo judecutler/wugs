@@ -73,7 +73,7 @@ The folder holds the files for your repository, a readme, and an entry for the w
 
 ## Rename, delete and bring back texts
 
-The list at the top of the **Texts** panel holds every text of the project. With eight texts or more, a box above it finds one by its title.
+The list at the top of the **Texts** panel holds every text of the project. With eight texts or more, a box above it finds one by its title. Of a long list the first 200 are shown, with **show 200 more** under them.
 
 - **Rename** changes the title of the text on screen.
 - **Delete…** shows a box beside each text. Tick the ones to delete, then press the button that says how many. The text goes from every list, search and count, with its sentences, words, glosses and notes. Its recording stays in the Media panel.
@@ -1101,7 +1101,7 @@ For many languages someone has already collected and cleaned text from the web. 
 4. Check the licence, or type it. With none, the texts are marked restricted, so an export says so.
 5. Click **Bring it in**. You can keep working. **Stop** keeps what has come in, and the same import again adds only the rest.
 
-A document becomes a text, with its address, date and licence as details. Leipzig sentences are in random order, so they come in as texts of 500 sentences, each sentence keeping its own address (you see it in the **Spreadsheet** export). Count words and look for examples in them, but do not study how one sentence follows another. One import takes at most 5,000 documents or a million sentences.
+A document becomes a text named after its title or first line, with its address, date and licence as details. Leipzig sentences are in random order, so they come in as texts of 500 sentences, each sentence keeping its own address (you see it in the **Spreadsheet** export). Count words and look for examples in them, but do not study how one sentence follows another. One import takes at most 5,000 documents or a million sentences.
 
 Tatoeba's sentence exports for a language, and an unpacked `…-sentences.txt`, also come in with **Import a file…**, as one text.
 

@@ -5,7 +5,7 @@
 import { deletedTexts, deleteTexts, errorText, renameText, restoreTexts } from "../api";
 import { h } from "../dom";
 import { clearText, getState, refreshAll, selectText, showToast } from "../store";
-import { deletedLines, deletedToggle, deleteLabel, FIND_FROM, found, nameOf, nextShown, type Deleted, type Row } from "./logic";
+import { deletedLines, deletedToggle, deleteLabel, DRAWN, drawn, FIND_FROM, found, nameOf, nextShown, type Deleted, type Row } from "./logic";
 
 export type TextList = { element: HTMLElement; draw(project: string, texts: readonly Row[], shown: string | null): void };
 
@@ -23,7 +23,11 @@ export function textList(): TextList {
   let renaming = false;
   let showGone = false;
   let busy = false;
-  find.oninput = () => paint();
+  let most = DRAWN;
+  find.oninput = () => {
+    most = DRAWN;
+    paint();
+  };
 
   async function act(f: () => Promise<void>) {
     if (busy) return;
@@ -142,6 +146,7 @@ export function textList(): TextList {
     const held = document.activeElement instanceof HTMLElement && el.contains(document.activeElement) ? document.activeElement : null;
     const heldText = held?.dataset.text;
     const rows = all.length >= FIND_FROM || find.value !== "" ? found(all, find.value) : [...all];
+    const some = drawn(rows, shown, most);
     const current = all.find((t) => t.id === shown);
     const rename = renaming && current !== undefined ? renameForm(current) : null;
     const button = (label: string, title: string, onclick: () => void, className = "") => h("button", { type: "button", textContent: label, title, className, disabled: busy, onclick });
@@ -149,7 +154,18 @@ export function textList(): TextList {
       ...(all.length >= FIND_FROM ? [find] : []),
       all.length === 0
         ? h("p", { className: "empty", textContent: "No texts yet. Make one above, or import a file from ELAN, FLEx, Praat or Toolbox below." })
-        : h("ul", { className: "text-list" }, ...rows.map(item)),
+        : h("ul", { className: "text-list" }, ...some.rows.map(item)),
+      ...(some.more > 0
+        ? [
+            h(
+              "p",
+              { className: "note texts-more" },
+              `${some.more.toLocaleString("en")} more. Type part of a title to find one, or `,
+              h("button", { type: "button", className: "link-button", textContent: `show ${Math.min(DRAWN, some.more)} more`, onclick: () => ((most += DRAWN), paint()) }),
+              ".",
+            ),
+          ]
+        : []),
       ...(all.length > 0 && rows.length === 0 ? [h("p", { className: "note", textContent: "No text has that in its title." })] : []),
       ...(rename !== null
         ? [rename.form]
@@ -159,7 +175,7 @@ export function textList(): TextList {
                 "div",
                 { className: "texts-actions" },
                 h("button", { type: "button", className: "danger texts-delete", textContent: busy ? "Deleting…" : deleteLabel(chosen.size), disabled: busy || chosen.size === 0, onclick: () => void remove() }),
-                button(rows.every((t) => chosen.has(t.id)) ? "Choose none" : "Choose all listed", "Tick or untick the texts listed", () => {
+                button(rows.every((t) => chosen.has(t.id)) ? "Choose none" : rows.length > some.rows.length ? `Choose all ${rows.length.toLocaleString("en")}` : "Choose all listed", "Tick or untick every text found", () => {
                   const every = rows.every((t) => chosen.has(t.id));
                   for (const t of rows) {
                     if (every) chosen.delete(t.id);
