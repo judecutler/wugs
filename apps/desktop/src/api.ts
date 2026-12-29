@@ -783,6 +783,11 @@ export const deleteTexts = (args: { textIds: string[] }) => invoke<void>("delete
 export const restoreTexts = (args: { textIds: string[] }) => invoke<void>("restore_texts", args);
 export const deletedTexts = () => invoke<{ id: string; title: string; segments: number }[]>("deleted_texts");
 export const wikipediaImport = (args: { wiki: string; titles: string[]; random: number; date: string }) => invoke<{ text: string | null; lines: string[] }>("wikipedia_import", args);
+/** A ready-made corpus in a downloaded file (src-tauri/src/corpora.rs). */
+export const corpusPreview = (args: { path: string }) => invoke<import("./texts/corpora").CorpusPreview>("corpus_preview", args);
+export const corpusImport = (args: { asked: { path: string; take: number; random: boolean; licence: string; date: string } }) => invoke<{ text: string | null; lines: string[] }>("corpus_import", args);
+export const corpusStop = () => invoke<void>("corpus_stop");
+export const onCorpusProgress = (f: (at: number) => void): Promise<UnlistenFn> => listen<number>("corpus-progress", (ev) => f(ev.payload));
 /** Bring in a CSV or TSV of document metadata, one row per text. */
 export const importMetadata = (args: { path: string }) => invoke<import("./metadata/logic").MetaImport>("import_metadata", args);
 /** Segments that overlap, or are very short or long (src-tauri/src/timing.rs). */

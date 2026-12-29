@@ -136,7 +136,7 @@ The job runs in the background and survives a restart. It resumes from its front
 - The corpus stays on the person's computer unless they share the project.
 
 **Order:**
-1. Ready-made sources as dataset packages, with Wikipedia and Leipzig first.
+1. Ready-made sources as dataset packages, with Wikipedia and Leipzig first. *Built 2026-12-30 as a file the person downloads and opens (Leipzig `.tar.gz`, JSON Lines `.jsonl`/`.gz`/`.zst`); a list per language waits for the package index.*
 2. A site crawl from seeds, with the built-in extractor, GlotLID and deduplication. *Built 2026-12-30 without GlotLID: a model of the project's own spelling judges the pages, and a person looks them over before any becomes a text (DECISIONS). The job stays on the seed sites, reads sitemaps and feeds, and keeps its pages in `<project>/web-gathering/`, neither synced nor sealed.*
 3. Seed words through a connected search provider.
 4. A scheduled refresh that fetches only new pages from feeds and sitemaps.

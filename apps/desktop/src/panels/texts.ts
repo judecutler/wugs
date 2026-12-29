@@ -1,6 +1,7 @@
 import { allomorphSets, setNote, soundsLine } from "../affixes/allomorphs";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { glottologPlace, lexiconList, wordOrder, orthographyGet, projectAffixes, projectProgress, soundWords, typologyAnswers, typologyProfile } from "../api";
+import { corpusForm } from "../texts/corpus-form";
 import { featuresOf, grammarSketch, graphemesOf, morphemesOf, sketchAbbreviations, type Feature } from "../grammar/sketch";
 import { defaultTrack } from "../sounds/ipa";
 import { toGrid } from "../orthography/logic";
@@ -814,6 +815,10 @@ async function gatherWikipedia() {
   });
 }
 
+let corpusOpen = false;
+/** Made once: an import running in it goes on while the panel redraws or closes. */
+let corpus: HTMLElement | null = null;
+
 /** The form under the import buttons: which Wikipedia, which articles. */
 function wikipediaForm(): HTMLElement | null {
   if (!wikiOpen) return null;
@@ -967,8 +972,19 @@ export const textsPanel: PanelDef = {
               redrawAll();
             },
           }),
+          h("button", {
+            type: "button",
+            className: corpusOpen ? "active" : "",
+            textContent: "From a ready-made corpus…",
+            title: "Bring in a corpus someone has already collected: a Leipzig Corpora Collection download, or a web corpus in JSON Lines",
+            onclick: () => {
+              corpusOpen = !corpusOpen;
+              redrawAll();
+            },
+          }),
         ),
         wikipediaForm(),
+        corpusOpen ? (corpus ??= corpusForm()) : null,
         h(
           "div",
           { className: "share-row" },
@@ -1198,6 +1214,16 @@ export const textsPanel: PanelDef = {
               words: ["corpus", "web", "written texts", "wiki", "download"],
               run: () => {
                 wikiOpen = true;
+                redrawAll();
+              },
+            },
+            {
+              id: "texts:corpus",
+              title: "Add texts from a ready-made corpus",
+              group: "Import",
+              words: ["leipzig", "madlad", "hplt", "oscar", "jsonl", "web", "download", "common crawl", "sentences"],
+              run: () => {
+                corpusOpen = true;
                 redrawAll();
               },
             },

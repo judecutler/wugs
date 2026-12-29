@@ -46,6 +46,7 @@ pub mod alignments;
 pub mod conflicts;
 pub mod consistency;
 pub mod convert;
+pub mod corpora;
 pub mod corrections;
 pub mod drops;
 pub mod elicit;
@@ -742,6 +743,40 @@ async fn wikipedia_import(s: State<'_, SessionThread>, wiki: String, titles: Vec
     let base = wikipedia::base_of(&wiki)?;
     let (articles, missing) = tauri::async_runtime::spawn_blocking(move || wikipedia::fetch(&base, &titles, random)).await.map_err(|e| e.to_string())??;
     s.run(move |s| wikipedia::import(s, &wiki, &articles, &missing, &date))
+}
+
+/// What a ready-made corpus holds, before anything comes in.
+#[tauri::command]
+async fn corpus_preview(path: String) -> Result<corpora::Preview, String> {
+    tauri::async_runtime::spawn_blocking(move || corpora::preview(std::path::Path::new(&path))).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn corpus_import(app: AppHandle, asked: corpora::Asked) -> Result<corpora::Added, String> {
+    let root = app.state::<SessionThread>().run(session::project_root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<corpora::Importing>().run(
+            &asked,
+            |at| {
+                app.emit("corpus-progress", at).ok();
+            },
+            |group, mut tally| {
+                let root = root.clone();
+                app.state::<SessionThread>().run(move |s| {
+                    session::require_root(s, &root)?;
+                    corpora::write(s, &group, &mut tally)?;
+                    Ok(tally)
+                })
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(async)]
+fn corpus_stop(i: State<corpora::Importing>) {
+    i.stop();
 }
 
 #[tauri::command(async)]
@@ -2921,6 +2956,7 @@ pub fn run() {
         .manage(updater::Staged::default())
         .manage(assist::Downloads::default())
         .manage(webgather::Gathering::default())
+        .manage(corpora::Importing::default())
         .manage(feedback::Sending::default())
         .manage(assist::Worker::spawn())
         .setup(|app| {
@@ -3026,6 +3062,9 @@ pub fn run() {
         track_speakers,
         export_typology,
         wikipedia_import,
+        corpus_preview,
+        corpus_import,
+        corpus_stop,
         rename_text,
         split_moves,
         notebook_view,

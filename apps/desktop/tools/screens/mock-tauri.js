@@ -73,7 +73,7 @@
     }
     const answer = fixtures[cmd];
     // Clone, so the app can never mutate a fixture another call returns.
-    return structuredClone(typeof answer === "function" ? answer(args) : answer);
+    return structuredClone(typeof answer === "function" ? await answer(args) : answer);
   }
 
   window.__TAURI_INTERNALS__ = {

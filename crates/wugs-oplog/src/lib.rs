@@ -27,6 +27,15 @@ pub struct ReadReport {
     pub truncated_tails: usize,
 }
 
+/// A log file an append made longer: `<scope dir>/<file>`, and its length
+/// before and after.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grown {
+    pub file: String,
+    pub from: u64,
+    pub to: u64,
+}
+
 impl LogDir {
     pub fn new(root: impl Into<PathBuf>) -> LogDir {
         LogDir { root: root.into() }
@@ -43,8 +52,8 @@ impl LogDir {
     }
 
     /// Append a batch, grouping by (scope, device) so each file opens once.
-    /// Ops land in their authoring device's file.
-    pub fn append_all(&self, ops: &[Op]) -> std::io::Result<()> {
+    /// Ops land in their authoring device's file. Says how each file grew.
+    pub fn append_all(&self, ops: &[Op]) -> std::io::Result<Vec<Grown>> {
         let mut groups: HashMap<(String, String), Vec<&Op>> = HashMap::new();
         for op in ops {
             groups
@@ -52,27 +61,33 @@ impl LogDir {
                 .or_default()
                 .push(op);
         }
+        let mut grown = Vec::with_capacity(groups.len());
         for ((scope, device), group) in groups {
             let path = self.file_for(&scope, &device);
             if let Some(dir) = path.parent() {
                 fs::create_dir_all(dir)?;
             }
             let f = OpenOptions::new().create(true).append(true).open(&path)?;
+            let from = f.metadata()?.len();
+            let mut to = from;
             let mut w = BufWriter::new(f);
             for op in group {
-                w.write_all(op.to_json().as_bytes())?;
+                let line = op.to_json();
+                w.write_all(line.as_bytes())?;
                 w.write_all(b"\n")?;
+                to += line.len() as u64 + 1;
             }
             w.flush()?;
             w.into_inner()
                 .map_err(|e| e.into_error())?
                 .sync_all()?;
+            grown.push(Grown { file: format!("{}/{}.jsonl", sanitize(&scope), sanitize(&device)), from, to });
         }
-        Ok(())
+        Ok(grown)
     }
 
     pub fn append(&self, op: &Op) -> std::io::Result<()> {
-        self.append_all(std::slice::from_ref(op))
+        self.append_all(std::slice::from_ref(op)).map(|_| ())
     }
 
     /// Read every op from every scope/device file, sorted by (hlc, id).

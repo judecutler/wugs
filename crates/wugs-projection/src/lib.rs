@@ -418,6 +418,22 @@ impl Projection {
         Ok(out)
     }
 
+    /// `file` grew from `from` to `to` and all of it is applied or pending:
+    /// move its recorded end, but only when everything before was read too.
+    pub fn extend_log_end(&self, file: &str, from: u64, to: u64) -> Result<(), String> {
+        if from == 0 {
+            let mut s = self.db.prepare("INSERT OR IGNORE INTO log_ends(file, end_offset) VALUES(?1, 0)")?;
+            s.bind_text(1, file)?;
+            s.step()?;
+        }
+        let mut s = self.db.prepare("UPDATE log_ends SET end_offset=?3 WHERE file=?1 AND end_offset=?2")?;
+        s.bind_text(1, file)?;
+        s.bind_i64(2, from as i64)?;
+        s.bind_i64(3, to as i64)?;
+        s.step()?;
+        Ok(())
+    }
+
     /// Record that every op of `file` before `end` is applied or pending.
     /// The caller writes it in the transaction that applied them.
     pub fn set_log_end(&self, file: &str, end: u64) -> Result<(), String> {
@@ -1512,6 +1528,24 @@ impl Projection {
         let mut out = Vec::new();
         while s.step()? {
             out.push(s.col_text(0));
+        }
+        Ok(out)
+    }
+
+    /// How many live segments each text has, those that hang from another
+    /// segment (its translation) left out; texts with none are not listed.
+    pub fn sentence_counts(&self) -> Result<std::collections::HashMap<String, usize>, String> {
+        let mut s = self.db.prepare(
+            "SELECT f.value, COUNT(*) FROM entities e JOIN fields f ON f.target=e.id AND f.field='text'
+             LEFT JOIN fields p ON p.target=e.id AND p.field='parent'
+             WHERE e.kind='segment' AND e.tombstone=0 AND (p.value IS NULL OR p.value IN ('null','\"\"'))
+             GROUP BY f.value",
+        )?;
+        let mut out = std::collections::HashMap::new();
+        while s.step()? {
+            if let Some(text) = json::parse(&s.col_text(0)).ok().as_ref().and_then(Value::as_str) {
+                out.insert(text.to_string(), s.col_i64(1) as usize);
+            }
         }
         Ok(out)
     }
