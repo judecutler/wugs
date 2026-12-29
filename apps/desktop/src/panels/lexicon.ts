@@ -29,7 +29,7 @@ import { checklistSheet } from "../lexicon/checklist";
 import { matchLine, pairUp, spokenInOrder } from "../lexicon/match";
 import { keyword, type Hit } from "../concordance/logic";
 import { EXAMPLE_FORMATS, FORMAT_KEY, glossRuns, parseFormat } from "../gloss/example";
-import { writeHtml, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeHtml, writeText } from "../clipboard";
 import { askConcordance } from "./concordance";
 import type { PanelDef, PanelView } from "./panel";
 

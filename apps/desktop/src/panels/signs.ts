@@ -2,7 +2,7 @@
 // each sign stands in the word, which signs follow which, and the entropies
 // that tell writing from other sequences. Reads a track's words through
 // `sound_words`, as the Sounds panel does. Rules in ../glyphs/signs.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, soundWords } from "../api";
 import { emptyState, h } from "../dom";
 import { againstChance, chanceNote, sukhotin, sukhotinNote, type Chance, type Sukhotin } from "../glyphs/chance";

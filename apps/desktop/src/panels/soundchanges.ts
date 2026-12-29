@@ -4,7 +4,7 @@
 // against the data. Nothing in the project is changed; the rules are kept
 // as a project setting (src-tauri/src/soundchanges.rs). Rules and words in
 // ../soundchange/sca.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, lexiconList, orthographyGet, setSoundChanges, soundChanges, trackSources, writeConvertedTrack, type TrackLine } from "../api";
 import { convertedLines } from "../orthography/logic";
 import { emptyState, h } from "../dom";

@@ -3,7 +3,7 @@
 // at random among the same signs, many times, to see how many words a wrong
 // reading finds. Every test is counted for the whole project
 // (src-tauri/src/readings.rs). Rules in ../glyphs/readings.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { deleteReading, errorText, lexiconList, readings, readingTried, saveReading, soundChanges, soundWords } from "../api";
 import { localDay } from "../dates";
 import { emptyState, h } from "../dom";

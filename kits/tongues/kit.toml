@@ -68,6 +68,7 @@ enabled = [                        # Conflicts, Devices and Kits are platform pa
   "assist",                        # speech assist: machine phone transcription
   "people",                        # speakers and what each agreed to (optional)
   "gather",                        # texts from web sites, looked over before they are added; not placed
+  "notebook",                      # results from any panel kept with notes, made into a page to share; not placed
 ]
 
 [layout]                           # the workspace a fresh install starts with; Reset layout returns here.

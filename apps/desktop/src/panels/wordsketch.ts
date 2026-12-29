@@ -2,7 +2,7 @@
 // sentences' dependency trees (src-tauri/src/wordsketch.rs), as Sketch
 // Engine shows it. A collocate opens its lines in the Concordance as a CQP
 // query. Rules and words in ../wordsketch/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, wordSketch } from "../api";
 import { emptyState, h } from "../dom";
 import { provide } from "../palette/registry";

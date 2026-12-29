@@ -2,7 +2,7 @@
 // (src-tauri/src/topics.rs), gathered for writing a grammar: a topic's
 // sentences open in the Gloss panel and copy as numbered examples in the
 // Copy example format. Rules in ../topics/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, renameTopic, topicsOverview } from "../api";
 import { emptyState, h } from "../dom";
 import { provide } from "../palette/registry";

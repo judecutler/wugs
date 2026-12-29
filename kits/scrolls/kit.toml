@@ -40,6 +40,7 @@ enabled = [
   "lexicon",                       # the corpus vocabulary
   "transcribe",                    # read and correct the text sentence by sentence
   "gather",                        # texts from web sites, looked over before they are added; not placed
+  "notebook",                      # results from any panel kept with notes, made into a page to share; not placed
 ]
 
 [layout]

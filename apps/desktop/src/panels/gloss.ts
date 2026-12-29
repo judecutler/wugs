@@ -25,7 +25,7 @@ import { sourceTag } from "../metadata/cite";
 import { provide } from "../palette/registry";
 import { LIKE_KEY, likeNote, likeTitle, type Like } from "../gloss/like";
 import { meaningTitle, type Meaning } from "../wordtypes/logic";
-import { writeHtml, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeHtml, writeText } from "../clipboard";
 import { emptyState, h } from "../dom";
 import { typeWithShortcuts } from "../typing";
 import { dataGeneration, getSelection, getState, refreshConflicts, refreshText, selectSegment, selectText, showToast, subscribeSelection, touchLexicon } from "../store";

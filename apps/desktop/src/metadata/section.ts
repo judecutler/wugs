@@ -1,7 +1,7 @@
 // The Texts panel's "Details" section: the selected text's document
 // metadata (author, date, genre…), each value saved on Enter or when focus
 // leaves it, a row to add a key, and a line showing how to search by it.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, importMetadata, projectLanguage, setTextMetadata, textMetadata } from "../api";
 import { citation } from "./cite";
 import { h } from "../dom";

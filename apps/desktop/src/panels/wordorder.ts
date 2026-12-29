@@ -4,7 +4,7 @@
 // with an example sentence, the order the counts suggest, and the
 // project's WALS answer beside it with a click to take the suggestion.
 // Counted by src-tauri/src/word_order.rs; rules in ../wordorder/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, setTypologyAnswer, typologyAnswers, wordOrder } from "../api";
 import { emptyState, h } from "../dom";
 import { provide } from "../palette/registry";

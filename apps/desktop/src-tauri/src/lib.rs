@@ -58,6 +58,7 @@ pub mod identity;
 pub mod interchange;
 pub mod kits;
 pub mod langid;
+pub mod notebook;
 pub mod packages;
 pub mod publish;
 pub mod layout;
@@ -477,6 +478,43 @@ fn get_text(s: State<SessionThread>, text_id: String) -> Result<TextDetail, Stri
 #[tauri::command(async)]
 fn create_text(s: State<SessionThread>, title: String) -> Result<String, String> {
     s.run(move |s| session::create_text(s, &title))
+}
+
+#[tauri::command(async)]
+fn notebook_view(s: State<SessionThread>) -> Result<notebook::NotebookView, String> {
+    s.run(notebook::view)
+}
+
+#[tauri::command(async)]
+fn notebook_add(s: State<SessionThread>, entry: notebook::EntryView) -> Result<notebook::NotebookView, String> {
+    s.run(move |s| notebook::add(s, entry))
+}
+
+#[tauri::command(async)]
+fn notebook_set(s: State<SessionThread>, id: String, heading: Option<String>, note: Option<String>) -> Result<notebook::NotebookView, String> {
+    s.run(move |s| notebook::set_words(s, &id, heading.as_deref(), note.as_deref()))
+}
+
+#[tauri::command(async)]
+fn notebook_front(s: State<SessionThread>, title: String, by: String) -> Result<notebook::NotebookView, String> {
+    s.run(move |s| notebook::set_front(s, &title, &by))
+}
+
+#[tauri::command(async)]
+fn notebook_move(s: State<SessionThread>, id: String, up: bool) -> Result<notebook::NotebookView, String> {
+    s.run(move |s| {
+        session::project(s)?.move_notebook_entry(&id, up)?;
+        notebook::view(s)
+    })
+}
+
+#[tauri::command(async)]
+fn notebook_delete(s: State<SessionThread>, id: String, back: bool) -> Result<notebook::NotebookView, String> {
+    s.run(move |s| {
+        let p = session::project(s)?;
+        if back { p.restore_notebook_entry(&id)? } else { p.delete_notebook_entry(&id)? }
+        notebook::view(s)
+    })
 }
 
 /// How many segments a split at `at_ms` would move.
@@ -2990,6 +3028,12 @@ pub fn run() {
         wikipedia_import,
         rename_text,
         split_moves,
+        notebook_view,
+        notebook_add,
+        notebook_set,
+        notebook_front,
+        notebook_move,
+        notebook_delete,
         split_text,
         unsplit_text,
         delete_texts,

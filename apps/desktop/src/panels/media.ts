@@ -5,7 +5,7 @@ import { CARD_TYPE, cardDrag, cards, detailsLine, duration, normalized, recordin
 import { canRecord } from "../capture/recorder.ts";
 import { parsePattern, readName, writesFor } from "../media/names";
 import { dbLabel, levelNotes, levelsTsv, type Levels } from "../media/levels";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { defaultLabel, formatElapsed, meterFill } from "../capture/pcm.ts";
 import {
   armDiscard,

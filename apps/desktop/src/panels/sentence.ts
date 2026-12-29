@@ -2,7 +2,7 @@
 // sentence's dependency tree drawn as arcs over its words, and a table of
 // lemma, tags, features, head and relation to correct in place. Each change
 // is one write of the sentence's annotation (wugs_conllu::tree::set_cell).
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { errorText, saveDocument, sentenceCheckStatus, sentenceGet, sentenceMarkChecked, sentenceSet } from "../api";
 import { emptyState, h } from "../dom";

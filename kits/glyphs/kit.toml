@@ -39,6 +39,7 @@ enabled = [
   "transcribe",                    # read and correct the text line by line
   "interlinear",                   # the whole text, glossed
   "gloss",                         # morph analysis of one line
+  "notebook",                      # results from any panel kept with notes, made into a page to share; not placed
 ]
 
 [layout]

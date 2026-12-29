@@ -4,7 +4,7 @@
 // can be read in context.
 import type { Where } from "../metadata/logic";
 import { fillScopes, scopeOf } from "../metadata/scope";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { collocates, errorText, saveDocument } from "../api";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { standalone } from "./vowels";

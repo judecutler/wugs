@@ -2,7 +2,7 @@
 // (src-tauri/src/affixes.rs), as the position-class chart a grammar draws
 // and a table behind it. Words and tables in ../affixes/logic.ts. Read-only:
 // an affix opens the Concordance on it, an example opens its sentence.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { indexRows, indicesNote, indicesTsv } from "../affixes/greenberg";
 import { errorText, projectAffixes, setTypologyAnswer, soundWords, typologyAnswers } from "../api";
 import { affixLabel, guessedLine, signatures, signaturesTsv, type Side, type WordCount } from "../affixes/signatures";

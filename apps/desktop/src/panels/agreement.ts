@@ -2,7 +2,7 @@
 // inter-annotator reliability (two people's transcriptions of one recording),
 // or a machine or converted track against the one a person corrected. Rules in
 // ../agreement/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText } from "../api";
 import {
   agreement,

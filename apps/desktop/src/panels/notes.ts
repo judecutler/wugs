@@ -3,7 +3,7 @@
 // so the questions for the next session can be worked through, copied or
 // printed. Read-only here; a sentence opens in the Gloss panel and an entry
 // in the Lexicon, where the notes are edited. Rules in ../notes/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { allNotes, errorText, projectLanguage, saveDocument } from "../api";
 import { localDay } from "../dates";

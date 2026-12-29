@@ -8,7 +8,7 @@
 // words that hold it.
 import { allophonesLine, possibleAllophones, type Allophones } from "../sounds/allophones";
 import { bundle, FEATURES, featuresOf, featuresTsv, matching, nextValue, type Feature } from "../sounds/features";
-import { writeHtml, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeHtml, writeText } from "../clipboard";
 import { errorText, phoibleCompare, phoibleMap, phonPairs, projectLanguage, soundWords } from "../api";
 import { ACCURACY_COLUMNS, accuracy, accuracyNote, accuracyTsv, scoreCells, type PhonPairs } from "../sounds/accuracy";
 import type { FeatureMap } from "../typology/map";

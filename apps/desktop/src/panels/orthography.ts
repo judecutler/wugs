@@ -4,7 +4,7 @@
 // the project; converted text goes on its own track, where corrections are
 // kept when the track is converted again (src-tauri/src/orthography.rs,
 // wugs_core::converted). Words in ../orthography/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, orthographyConvert, orthographyPronounce, orthographyDraft, orthographyGet, orthographyPreview, orthographySave } from "../api";
 import { emptyState, h } from "../dom";
 import { pronouncedLine, type Pronounced, checkLine, convertedLines, defaultColumn, defaultSource, defaultTarget, fromGrid, previewNote, toGrid, unknownLine, type Check, type Grid, type Preview, type Track } from "../orthography/logic";

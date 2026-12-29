@@ -1,7 +1,7 @@
 // Similar words (Scrolls): the words used in the same contexts as a word, as
 // Sketch Engine's Thesaurus lists them, read from plain text with no parser.
 // A row opens the Concordance on that word. Rules in ../similar/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, similarWords } from "../api";
 import { emptyState, h } from "../dom";
 import { fillScopes, scopeOf } from "../metadata/scope";

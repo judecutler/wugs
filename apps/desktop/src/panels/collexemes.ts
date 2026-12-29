@@ -2,7 +2,7 @@
 // often than chance, Stefanowitsch and Gries's collexeme analysis over a
 // CQP query. A row opens that word's lines in the Concordance. Rules in
 // ../collexemes/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { collexemes, distinctiveCollexemes, errorText } from "../api";
 import { emptyState, h } from "../dom";
 import { provide } from "../palette/registry";

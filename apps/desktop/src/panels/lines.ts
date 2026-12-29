@@ -2,7 +2,7 @@
 // the start or the end of lines, or to the top line of a page, more than the
 // same words in any order would. A segment is a line, a text a page, as the
 // Voynich transliterations come in. Rules in ../glyphs/lines.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, soundWords, trackSources } from "../api";
 import { emptyState, h } from "../dom";
 import { forms } from "../gloss/tokenizer";

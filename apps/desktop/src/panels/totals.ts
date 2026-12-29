@@ -1,7 +1,7 @@
 // Totals (Glyphs, offered in Tongues): which word means "total" in the
 // accounts of a script nobody can read. A segment is a line of the document,
 // a text the document. Rules in ../glyphs/totals.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { errorText, soundWords, trackSources } from "../api";
 import { emptyState, h } from "../dom";
 import { chanceWords, mayTotal, totals, totalsNote, totalsTsv, useLine, type Side, type Total, type Totals, type Written } from "../glyphs/totals";

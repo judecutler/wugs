@@ -5,6 +5,7 @@ import { devicesPanel } from "./devices";
 import { elicitPanel } from "./elicit";
 import { collocatesPanel } from "./collocates";
 import { gatherPanel } from "./gather";
+import { notebookPanel } from "./notebook";
 import { packagesPanel } from "./packages";
 import { similarPanel } from "./similar";
 import { collexemesPanel } from "./collexemes";
@@ -96,6 +97,7 @@ export const PANELS = {
   assist: assistPanel,
   people: peoplePanel,
   gather: gatherPanel,
+  notebook: notebookPanel,
   conflicts: conflictsPanel,
   devices: devicesPanel,
   kits: kitsPanel,

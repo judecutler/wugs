@@ -24,6 +24,7 @@ import type { DockviewApi } from "./dockview";
 import { h, wugArt } from "./dom";
 import { menuButton, type MenuItem } from "./menu";
 import { wireVisits, type Visits } from "./wug-peek";
+import { watchPanels } from "./notebook/recent";
 import { setVisitsOn, visitsOn } from "./wug-visit";
 import { autoOpen, lastProject, recentProjects } from "./last-project";
 import { folderName, welcomeView } from "./welcome";
@@ -657,6 +658,7 @@ async function reopenLast() {
 const app = document.querySelector<HTMLDivElement>("#app");
 if (app !== null) {
   // The welcome covers the dock inside one stage, below the update notice and banner.
+  watchPanels();
   app.replaceChildren(top, updateSlot(), bannerSlot, h("div", { className: "stage" }, host, welcomeSlot), toastSlot, dropTarget());
   host.classList.add("dock-veiled");
   setHelpFeedback(openFeedbackForm);

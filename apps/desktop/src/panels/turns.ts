@@ -2,7 +2,7 @@
 // on screen, with one transcription track per speaker. A histogram of floor
 // transfer offsets, the summary in words and each direction's median. Rules in
 // ../turns/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
 import { comparable } from "../agreement/logic";
 import { errorText, saveDocument } from "../api";

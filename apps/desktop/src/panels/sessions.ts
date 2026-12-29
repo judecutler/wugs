@@ -3,7 +3,7 @@
 // notes (what was covered, what to ask next time), and the texts dated that
 // day. Fields save on change or on leaving them; a redraw waits while one is
 // being typed in. Words and tables in ../sessions/logic.ts.
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../clipboard";
 import { open as pickFolder } from "@tauri-apps/plugin-dialog";
 import { errorText, fieldSessions, projectLanguage, saveDocument } from "../api";
 import { emptyState, h } from "../dom";

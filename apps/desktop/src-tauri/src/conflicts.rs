@@ -111,6 +111,7 @@ fn field_name(field: &str) -> String {
         "pos" => "Position",
         "type" => "Morph type",
         "skip-note" => "Not-applicable reason",
+        "heading" => "Heading",
         other => return other.to_string(),
     }
     .to_string()
@@ -152,6 +153,7 @@ fn place(p: &Project, id: &str) -> (String, Option<String>, Option<String>) {
             }
             "text" => return (format!("Text «{}»", s(p, &cur, "title")), Some(cur), None),
             "lexeme" | "sense" | "sense-domain" | "sense-concept" => return ("Lexicon".into(), None, None),
+            "notebook-entry" => return ("Notebook".into(), None, None),
             _ => break,
         }
     }
@@ -172,7 +174,7 @@ fn free_text(field: &str) -> bool {
     field.starts_with("gloss")
         || matches!(
             field,
-            "content" | "definition" | "usage" | "lemma" | "citation" | "pos-of-speech" | "title" | "label" | "form" | "surface" | "skip-note" | "name" | "description" | "notes" | "body"
+            "content" | "definition" | "usage" | "lemma" | "citation" | "pos-of-speech" | "title" | "label" | "form" | "surface" | "skip-note" | "name" | "description" | "notes" | "body" | "heading"
         )
 }
 
