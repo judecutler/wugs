@@ -11,6 +11,7 @@ import io
 import json
 import random
 import re
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -322,6 +323,24 @@ def two_devices_pair_work_apart_and_agree(app, files):
         check(not errors, errors)
     finally:
         desk.close()
+
+
+@step
+def a_copied_project_folder_is_noticed_and_works_as_a_device_of_its_own(app, files):
+    first, copy = files / "original", files / "copy"
+    app.run("await store.enterProject(await api.createProject({ path: args[0], researcher: 'prs_Ana' })); await api.createText({ title: 'Before the copy' });", str(first))
+    app.run("await store.enterProject(await api.createProject({ path: args[0], researcher: 'prs_Ana' }));", str(files / "elsewhere"))
+    shutil.copytree(first, copy)
+    said = app.run("await store.enterProject(await api.openProject({ path: args[0], researcher: 'prs_Ana' })); return (await until(() => document.querySelector('.relocation-slot')?.innerText.trim(), 'the banner'));", str(copy))
+    check("is a copy of" in said and "original" in said, said)
+    app.run("await press(document.querySelector('.relocation-slot'), 'Create fresh device identity'); await until(() => document.querySelector('.relocation-slot').innerText.trim() === '', 'the banner to go'); await api.createText({ title: 'In the copy' });")
+    # Each folder writes its own journal, so neither can fork the other's.
+    app.run("await store.enterProject(await api.openProject({ path: args[0], researcher: 'prs_Ana' })); await api.createText({ title: 'In the original' });", str(first))
+    names = lambda root: {f.name for f in (root / "log").rglob("*.jsonl")}
+    check(len(names(first)) == 1 and names(first) < names(copy), [names(first), names(copy)])
+    check(app.run("return document.querySelector('.relocation-slot').innerText.trim();") == "", "the original was taken for a copy")
+    shown = app.run("await store.enterProject(await api.openProject({ path: args[0], researcher: 'prs_Ana' })); return [store.getState().texts.map((t) => t.title).sort(), document.querySelector('.relocation-slot').innerText.trim()];", str(copy))
+    check(shown == [["Before the copy", "In the copy"], ""], shown)
 
 
 def main():
