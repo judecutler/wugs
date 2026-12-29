@@ -113,9 +113,11 @@ def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, file
         window.__double = [];
         for (const kind of ['mousedown', 'dblclick']) addEventListener(kind, (e) => window.__double.push([kind, e.clientX, e.clientY, e.offsetX, e.offsetY, e.target.className || e.target.tagName, seen()]), { capture: true });
         new MutationObserver(() => { const i = t.querySelector('input.tl-edit:not([hidden])'); if (i) window.__double.push(['editor', i.value, i.style.top, i.style.left]); }).observe(t, { subtree: true, attributes: true, childList: true, attributeFilter: ['hidden', 'style'] });
+        // On a small screen the panel itself scrolls to its last tracks.
+        t.scrollTop = t.scrollHeight; await wait(200);
         const host = store.getState().text.segments.find((x) => x.id === gone.parent); const row = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); const c = t.querySelector('canvas').getBoundingClientRect();
         const [m, sec] = t.querySelector('.tl-clock-total').textContent.split(':').map(Number); const length = (m * 60 + sec) * 1000;
-        if (row.bottom > t.getBoundingClientRect().bottom) throw new Error('the track is out of sight');
+        if (row.bottom > t.getBoundingClientRect().bottom + 1 || row.top < t.getBoundingClientRect().top) throw new Error('the track is out of sight: ' + JSON.stringify([row.top, row.bottom, t.getBoundingClientRect().top, t.getBoundingClientRect().bottom, t.scrollTop, t.scrollHeight, innerWidth, innerHeight, seen()]));
         return { dependent: over.length, tier: tier.id, host: host.id, x: c.left + (c.width * (host.startMs + host.endMs)) / 2 / length, y: row.top + row.height / 2, row: spot(), screen: [innerWidth, innerHeight, devicePixelRatio] };""",
         str(eaf),
     )
@@ -326,6 +328,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "wugs-real-app"), help="screenshots and the app's log")
     ap.add_argument("--only", default="", help="steps whose name holds this (the tutorial always opens)")
+    ap.add_argument("--size", default="", help="the window's size, such as 1028x665: what CI's Windows screen leaves")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     failed = []
@@ -335,7 +338,10 @@ def main():
         make_files(files)
         app = App(Path(scratch), Path(a.out))
         try:
-            print(app.run("return navigator.userAgent;"))
+            if a.size:
+                w, h = map(int, a.size.split("x"))
+                app.call("POST", f"/session/{app.session}/window/rect", {"width": w, "height": h})
+            print(app.run("return `${navigator.userAgent}, ${innerWidth} by ${innerHeight}`;"))
             for f in STEPS:
                 if a.only not in f.__name__ and f is not STEPS[0]:
                     continue
