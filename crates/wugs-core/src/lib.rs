@@ -37,6 +37,7 @@ pub mod paradigms;
 pub mod parse;
 pub mod people;
 mod segments;
+pub mod split;
 pub mod settings;
 pub use wugs_validate::{Finding, Severity};
 pub use gloss::{lcs_pairs, AppliedToUnanalysed, LexiconMatch, MorphSpec, Retokenized, Suggestion};

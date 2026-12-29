@@ -131,7 +131,11 @@ pub fn progress(session: &mut Session) -> Result<Progress, String> {
                 .entry(blob.clone())
                 .or_insert_with(|| wugs_blob::parse_ref(&blob).and_then(|hex| wav_ms(&p.root.join("blobs").join(hex.to_string()))))
                 .to_owned();
-            row.recording_ms = length;
+            // A text about part of a recording is as long as that part.
+            row.recording_ms = match (length, p.text_span(&text)?) {
+                (Some(l), Some(s)) => Some((s.end.unwrap_or(l).min(l) - s.start).max(0.0)),
+                _ => length,
+            };
         }
         out.texts.push(row);
     }

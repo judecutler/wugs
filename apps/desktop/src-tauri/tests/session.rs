@@ -951,3 +951,30 @@ fn a_deleted_text_leaves_every_list_and_comes_back_whole() {
     assert_eq!((proj.open_conflict_count().unwrap(), proj.open_conflicts().unwrap().len()), (1, 1));
     assert_eq!(session::list_texts(&mut s).unwrap().len(), 2);
 }
+
+#[test]
+fn a_recording_split_into_texts_goes_through_the_shell_and_back() {
+    let (_dir, mut s) = created("prs_Alice");
+    let text = session::create_text(&mut s, "Session").unwrap();
+    for (a, b, c) in [(0.0, 900.0, "bir"), (1200.0, 2000.0, "iki"), (2100.0, 2500.0, "üç")] {
+        session::add_segment(&mut s, &text, None, Some(a), Some(b), c).unwrap();
+    }
+    assert_eq!(session::own_spans(&mut s, &text, &[(0.0, 1500.0)]).unwrap(), [(0.0, 1500.0)], "a whole recording");
+    let split = session::split_text(&mut s, &text, 1000.0, "Second").unwrap();
+    assert_eq!((split.sentences, split.title.as_str()), (2, "Second"));
+    let shown = |s: &mut Session, t: &str| {
+        let d = session::get_text(s, t).unwrap();
+        (d.segments.iter().map(|x| x.content.clone()).collect::<Vec<_>>(), d.span.map(|p| (p.start, p.end)))
+    };
+    assert_eq!(shown(&mut s, &text), (vec!["bir".to_string()], Some((0.0, Some(1000.0)))));
+    assert_eq!(shown(&mut s, &split.new_text), (vec!["iki".to_string(), "üç".to_string()], Some((1000.0, None))));
+    // Auto-segment and rough timing keep to each text's part.
+    let speech = [(0.0, 400.0), (900.0, 1100.0), (3000.0, 3500.0)];
+    assert_eq!(session::own_spans(&mut s, &text, &speech).unwrap(), [(0.0, 400.0), (900.0, 1000.0)]);
+    assert_eq!(session::own_spans(&mut s, &split.new_text, &speech).unwrap(), [(1000.0, 1100.0), (3000.0, 3500.0)]);
+    // The undo as the webview hands it back.
+    let back: session::SplitView = serde_json::from_str(&serde_json::to_string(&split).unwrap()).unwrap();
+    session::unsplit_text(&mut s, back).unwrap();
+    assert_eq!(shown(&mut s, &text), (vec!["bir".to_string(), "iki".to_string(), "üç".to_string()], None));
+    assert_eq!(session::list_texts(&mut s).unwrap().len(), 1);
+}

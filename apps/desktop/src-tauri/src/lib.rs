@@ -479,6 +479,22 @@ fn create_text(s: State<SessionThread>, title: String) -> Result<String, String>
     s.run(move |s| session::create_text(s, &title))
 }
 
+/// How many segments a split at `at_ms` would move.
+#[tauri::command(async)]
+fn split_moves(s: State<SessionThread>, text_id: String, at_ms: f64) -> Result<usize, String> {
+    s.run(move |s| session::project(s)?.split_moves(&text_id, at_ms))
+}
+
+#[tauri::command(async)]
+fn split_text(s: State<SessionThread>, text_id: String, at_ms: f64, title: String) -> Result<session::SplitView, String> {
+    s.run(move |s| session::split_text(s, &text_id, at_ms, &title))
+}
+
+#[tauri::command(async)]
+fn unsplit_text(s: State<SessionThread>, split: session::SplitView) -> Result<(), String> {
+    s.run(move |s| session::unsplit_text(s, split))
+}
+
 #[tauri::command(async)]
 fn rename_text(s: State<SessionThread>, text_id: String, title: String) -> Result<(), String> {
     s.run(move |s| session::project(s)?.set_text_title(&text_id, &title).map(|_| ()))
@@ -2105,7 +2121,10 @@ async fn morphosyntax_run(s: State<'_, SessionThread>, dir: State<'_, AppData>, 
 #[tauri::command]
 async fn auto_segment(s: State<'_, SessionThread>, dir: State<'_, AppData>, text_id: String, source: String, tier_id: Option<String>, granularity: String) -> Result<segmentation::AutoSegmented, String> {
     let spans = segmentation_spans(&s, &dir, source, &granularity).await?;
-    s.run(move |s| segmentation::commit(s, &text_id, tier_id.as_deref(), &spans))
+    s.run(move |s| {
+        let spans = session::own_spans(s, &text_id, &spans)?;
+        segmentation::commit(s, &text_id, tier_id.as_deref(), &spans)
+    })
 }
 
 /// Time a typed transcription roughly: the track's sentences (it has no
@@ -2116,7 +2135,10 @@ async fn rough_time(s: State<'_, SessionThread>, dir: State<'_, AppData>, text_i
     // Checked before the recording is read, so a track with times is refused at once.
     let found = s.run(move |s| rough_align::sentences(s, &t, tier.as_deref()))?;
     let spans = segmentation_spans(&s, &dir, source, "utterance").await?;
-    s.run(move |s| rough_align::write(s, &text_id, &found.tier, &spans))
+    s.run(move |s| {
+        let spans = session::own_spans(s, &text_id, &spans)?;
+        rough_align::write(s, &text_id, &found.tier, &spans)
+    })
 }
 
 #[tauri::command(async)]
@@ -2967,6 +2989,9 @@ pub fn run() {
         export_typology,
         wikipedia_import,
         rename_text,
+        split_moves,
+        split_text,
+        unsplit_text,
         delete_texts,
         restore_texts,
         deleted_texts,
