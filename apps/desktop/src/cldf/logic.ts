@@ -127,6 +127,19 @@ export function unimorphLines(r: UniMorph): string[] {
   return lines;
 }
 
+/** What an export for Python and R wrote (`dataframes.rs`). */
+export type Tables = { path: string; texts: number; sentences: number; words: number; morphs: number; senses: number; restrictedLeftOut: number };
+
+/** The toast after the tables were saved. */
+export function tablesLines(r: Tables): string[] {
+  const lines = [
+    `Saved ${plural(r.texts, "text", "texts")}, ${plural(r.sentences, "sentence", "sentences")}, ${plural(r.words, "word", "words")}, ${plural(r.morphs, "morpheme", "morphemes")} and ${plural(r.senses, "meaning", "meanings")} as tables in ${r.path}.`,
+    "Open start.ipynb in Jupyter or Colab, or start.R in RStudio. Check that the speakers' consent covers your use before you share the files.",
+  ];
+  if (r.restrictedLeftOut > 0) lines.push(`${plural(r.restrictedLeftOut, "text is", "texts are")} not open and ${r.restrictedLeftOut === 1 ? "was" : "were"} left out.`);
+  return lines;
+}
+
 /** What a parallel corpus export wrote (`parallel.rs`). */
 export type Parallel = { path: string; pairs: number; texts: number; languages: [string, number][]; untranslated: number; restrictedLeftOut: number };
 

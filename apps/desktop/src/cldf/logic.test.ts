@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { glottocodeProblem, isoProblem, publishedLines, corpusLines, dictionaryLines, flashcardLines, sheetLines, siteLines } from "./logic.ts";
+import { glottocodeProblem, isoProblem, publishedLines, corpusLines, dictionaryLines, flashcardLines, sheetLines, siteLines, tablesLines } from "./logic.ts";
 import { languoidLine, pickedLanguage, worthLooking } from "./logic.ts";
 
 test("codes are optional, and checked when typed", () => {
@@ -117,4 +117,11 @@ test("a UniMorph export names where its forms came from", async () => {
     "Saved 32 inflected forms in UniMorph's format in /x/u (the file tur): 2 from the paradigm grids, 30 from glossed words in the texts.",
     "Not in UniMorph's schema, written as glossed: FOC. The README says to rename them before sharing.",
   ]);
+});
+
+test("the tables for Python and R are counted, and what was left out is said", () => {
+  const r = { path: "/x/wugs-data-2026-12-30", texts: 1, sentences: 2, words: 5, morphs: 5, senses: 1, restrictedLeftOut: 0 };
+  assert.equal(tablesLines(r)[0], "Saved 1 text, 2 sentences, 5 words, 5 morphemes and 1 meaning as tables in /x/wugs-data-2026-12-30.");
+  assert.equal(tablesLines(r).length, 2);
+  assert.equal(tablesLines({ ...r, restrictedLeftOut: 1 })[2], "1 text is not open and was left out.");
 });

@@ -880,6 +880,8 @@ export const chatMorSummary = (textId: string) => invoke<import("./chat/mor").Mo
 export const chatReadMor = (textId: string) => invoke<import("./chat/mor").MorRead>("chat_read_mor", { textId });
 export const glossStillToGloss = (textId: string) => invoke<string[]>("gloss_still_to_gloss", { textId });
 export const readTierGlossing = (textId: string, index: number) => invoke<import("./elan/glossing").ReadGlossing>("read_tier_glossing", { textId, index });
+/** The project as tables for Python and R (src-tauri/src/dataframes.rs). */
+export const exportTables = (args: { folder: string; date: string; includeRestricted: boolean }) => invoke<import("./cldf/logic").Tables>("export_tables", args);
 export const exportParallel = (args: { folder: string; date: string; includeRestricted: boolean }) => invoke<import("./cldf/logic").Parallel>("export_parallel", args);
 export const exportSpelling = (args: { folder: string; date: string }) => invoke<import("./cldf/logic").Spelling>("export_spelling", args);
 /** The project's semantic domains a gloss suggests, from SIL's example words (`domain_suggest.rs`). */

@@ -1346,6 +1346,7 @@ const LEXICON = [
       return { text: null, lines: [`${asked.take} new texts, 9000 sentences. Each keeps where it came from in its details.`] };
     },
     corpus_stop: () => null,
+    export_tables: ({ folder }) => ({ path: `${folder}/wugs-data-2026-12-30`, texts: 3, sentences: 21, words: 65, morphs: 58, senses: 9, restrictedLeftOut: 1 }),
     wikipedia_import: ({ wiki, titles, random }) => {
       window.__WUGS_WIKI__ = { wiki, titles, random };
       return { text: null, lines: [`${titles.length + random} new texts from ${wiki}.wikipedia.org, 40 sentences.`] };

@@ -7,8 +7,8 @@ import { defaultTrack } from "../sounds/ipa";
 import { toGrid } from "../orthography/logic";
 import { SOURCES } from "../typology/logic";
 import { marked, slotChart, slotLabel } from "../affixes/logic";
-import { abbreviationMeanings, chatMorSummary, chatReadMor, createText, readTierGlossing, tierGlossing, topicsOverview, errorText, exportArchiveSheet, exportCldf, exportFlashcards, exportParallel, exportSpelling, exportUnimorph, exportWebsite, exportCorpus, exportDictionary, exportLexicon, exportLexiconTable, exportText, importLexiconTable, glossGet, glottologFind, importFile, projectLanguage, saveDocument, textMetadata, sealProject, setProjectLanguage, wikipediaImport, type LexiconFormat, type TextDetail, type TextFormat } from "../api";
-import { CARD_ORDERS, corpusLines, dictionaryLines, flashcardLines, parallelLines, spellingLines, unimorphLines, sheetLines, glottocodeProblem, isoProblem, languoidLine, pickedLanguage, publishedLines, siteLines, worthLooking, type Language, type Languoid } from "../cldf/logic";
+import { abbreviationMeanings, chatMorSummary, chatReadMor, createText, readTierGlossing, tierGlossing, topicsOverview, errorText, exportArchiveSheet, exportCldf, exportFlashcards, exportParallel, exportTables, exportSpelling, exportUnimorph, exportWebsite, exportCorpus, exportDictionary, exportLexicon, exportLexiconTable, exportText, importLexiconTable, glossGet, glottologFind, importFile, projectLanguage, saveDocument, textMetadata, sealProject, setProjectLanguage, wikipediaImport, type LexiconFormat, type TextDetail, type TextFormat } from "../api";
+import { CARD_ORDERS, corpusLines, dictionaryLines, flashcardLines, parallelLines, tablesLines, spellingLines, unimorphLines, sheetLines, glottocodeProblem, isoProblem, languoidLine, pickedLanguage, publishedLines, siteLines, worthLooking, type Language, type Languoid } from "../cldf/logic";
 import { glossed, numbering, textDocument } from "../gloss/document";
 import { sentencesOf } from "../interlinear/logic";
 import { abbreviationList, abbreviationsOf } from "../gloss/abbreviations";
@@ -511,6 +511,15 @@ async function exportParallelCorpus() {
   await work("parallel", async () => {
     const r = await exportParallel({ folder, date: localDay(new Date()), includeRestricted });
     showToast({ tone: r.restrictedLeftOut > 0 ? "warn" : "info", lines: parallelLines(r) });
+  });
+}
+
+async function exportForCode() {
+  const folder = await chooseFolder("Choose where the tables go");
+  if (folder === null) return;
+  await work("tables", async () => {
+    const r = await exportTables({ folder, date: localDay(new Date()), includeRestricted });
+    showToast({ tone: r.restrictedLeftOut > 0 ? "warn" : "info", lines: tablesLines(r) });
   });
 }
 
@@ -1125,6 +1134,13 @@ export const textsPanel: PanelDef = {
             disabled: busy !== null,
             onclick: () => void exportParallelCorpus(),
           }),
+          h("button", {
+            type: "button",
+            textContent: busy === "tables" ? "Making…" : "Tables for Python and R…",
+            title: "Texts, sentences, words, morphemes and meanings as CSV tables that join, with a Jupyter notebook and an R script that read them: for the question no panel answers. Texts that are not open are left out unless the box below is ticked",
+            disabled: busy !== null,
+            onclick: () => void exportForCode(),
+          }),
         ),
         h(
           "div",
@@ -1232,6 +1248,7 @@ export const textsPanel: PanelDef = {
             { id: "texts:dictionary", title: "Print the dictionary", group: "Publish", words: ["lexicon", "html", "print", "word list"], run: () => void exportDict() },
             { id: "texts:flashcards", title: "Make flashcards for learners", group: "Publish", words: ["anki", "quizlet", "learn", "vocabulary"], run: () => void exportCards() },
             { id: "texts:parallel", title: "Save a parallel corpus (sentences and translations)", group: "Publish", words: ["machine translation", "mt", "tmx", "moses", "opus", "bitext", "aligned"], run: () => void exportParallelCorpus() },
+            { id: "texts:tables", title: "Save tables for Python and R", group: "Publish", words: ["pandas", "jupyter", "notebook", "rstudio", "statistics", "csv", "data", "colab", "analysis"], run: () => void exportForCode() },
             { id: "texts:unimorph", title: "Save inflected forms for UniMorph", group: "Publish", words: ["morphology", "paradigm", "sigmorphon", "inflection", "computational"], run: () => void exportUnimorphForms() },
             { id: "texts:spelling", title: "Save a spelling dictionary (spell checker)", group: "Publish", words: ["hunspell", "libreoffice", "firefox", "spellcheck", "orthography"], run: () => void exportSpellingFiles() },
             { id: "texts:website", title: "Publish as a website", group: "Publish", words: ["community", "web", "app", "site", "share"], run: () => void publishSite() },

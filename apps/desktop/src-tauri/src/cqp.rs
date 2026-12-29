@@ -428,6 +428,8 @@ pub struct Tok {
     pub deprel: String,
     pub head_word: String,
     pub head_lemma: String,
+    /// Its head's place among these tokens, from 1; 0 for the root.
+    pub head: Option<usize>,
 }
 
 impl Tok {
@@ -497,12 +499,17 @@ impl Query {
     }
 }
 
+/// A segment's live tokens, in order; none when it is not broken into words.
+pub(crate) fn token_ids(p: &Project, seg: &str) -> Result<Vec<String>, String> {
+    Ok(p.proj.members(seg)?.into_iter().filter(|t| !p.proj.is_tombstoned(t).unwrap_or(true)).collect())
+}
+
 /// The tokens of a segment for a query: every token, punctuation included,
 /// with lemma, tags and features from its CoNLL-U `analysis`, or from its
 /// root's lexicon entry when glossed in wugs. A segment not yet broken into
 /// words reads as its words, with nothing but `word`.
 pub(crate) fn tokens_of(p: &Project, seg: &str) -> Result<Vec<Tok>, String> {
-    let ids: Vec<String> = p.proj.members(seg)?.into_iter().filter(|t| !p.proj.is_tombstoned(t).unwrap_or(true)).collect();
+    let ids = token_ids(p, seg)?;
     if ids.is_empty() {
         let content = p.proj.field_str(seg, "content")?.unwrap_or_default();
         return Ok(wugs_model::words_of(&content).into_iter().map(|w| Tok { word: w, ..Tok::default() }).collect());
@@ -529,6 +536,7 @@ pub(crate) fn tokens_of(p: &Project, seg: &str) -> Result<Vec<Tok>, String> {
             deprel: col(r, "deprel"),
             head_word: String::new(),
             head_lemma: String::new(),
+            head: None,
         };
         if t.upos.is_empty() && p.proj.is_punct_token(id) {
             t.upos = "PUNCT".into();
@@ -561,8 +569,11 @@ pub(crate) fn tokens_of(p: &Project, seg: &str) -> Result<Vec<Tok>, String> {
     for (i, id) in ids.iter().enumerate() {
         let head = col(rows.get(id), "head");
         if let Some(&h) = at.get(head.as_str()) {
+            out[i].head = Some(h + 1);
             out[i].head_word = out[h].word.clone();
             out[i].head_lemma = out[h].lemma.clone();
+        } else if head == "0" {
+            out[i].head = Some(0);
         }
     }
     Ok(out)
