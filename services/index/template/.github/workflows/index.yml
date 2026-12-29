@@ -1,0 +1,59 @@
+name: index
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Entries come from strangers: a pull request gets read access and no secrets.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # On a pull request the checks come from main, so an entry cannot change them.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: .trusted
+          persist-credentials: false
+      # Pin this to a commit of wugs you have read, then move it on purpose.
+      - run: cargo install --locked --git https://github.com/judecutler/wugs wugs-package --bin wugs-index
+      - name: Check every entry and build the catalogue
+        run: |
+          mkdir site
+          wugs-index build . site/catalogue.json
+      - name: Check the new entries against their repositories
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only --diff-filter=MRT "$BASE" HEAD -- packages)
+          if [ -n "$changed" ]; then
+            echo "A listed version never changes. List a new version instead of changing: $changed"
+            exit 1
+          fi
+          git diff --name-only -z --diff-filter=d "$BASE" HEAD -- 'packages/*.json' | xargs -0 -r python3 .trusted/check_entries.py
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push'
+        with:
+          path: site
+
+  publish:
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

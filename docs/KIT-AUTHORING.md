@@ -44,7 +44,7 @@ Select your kit in the list to open its editor.
   - A colour saves when you close the colour picker. Other choices save at once. If the kit is in use, the top bar shows the new wug when the change is saved.
 - Under **How the workspace starts**, read the layout in words, one line per panel.
 
-Conflicts, Devices, and Kits are always offered. A kit cannot turn them off.
+Conflicts, Devices, Kits, Packages, and Help are always offered. A kit cannot turn them off.
 
 ### Set the layout by arranging panels
 
@@ -119,6 +119,8 @@ These are the panel ids this version of wugs has:
 | `conflicts` | Conflicts, always offered |
 | `devices` | Devices, always offered |
 | `kits` | Kits, always offered |
+| `packages` | Packages, always offered |
+| `help` | Help, always offered |
 
 An id this version does not have is kept, so a kit written for a newer version still loads. The Kit Builder notes such ids under the kit.
 
@@ -143,7 +145,7 @@ The order of the list matters:
 
 A size is only a starting size. The workspace shares the rest of the space among the panels.
 
-A placement of a tool panel that is not in `[tools] enabled` stays closed. The Kit Builder notes it. Conflicts, Devices, and Kits can be placed without being listed in `enabled`.
+A placement of a tool panel that is not in `[tools] enabled` stays closed. The Kit Builder notes it. Conflicts, Devices, Kits, Packages, and Help can be placed without being listed in `enabled`.
 
 `active` is a list of panel ids to bring to the front, in order, once the panels are laid out. Each id must be placed in `panels`. Name one tab of each tab group that should not start on its first tab.
 

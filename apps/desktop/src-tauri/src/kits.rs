@@ -33,7 +33,7 @@ pub fn built_in(id: &str) -> Option<&'static str> {
 
 /// Ids no user kit may take: the built-in kit's, and the name its saved
 /// arrangement had before kits had ids (`layouts/tongues.json`).
-fn reserved(id: &str) -> bool {
+pub(crate) fn reserved(id: &str) -> bool {
     built_in(id).is_some() || id == crate::layout::LEGACY_TONGUES
 }
 
@@ -245,7 +245,7 @@ fn dir(app_data: &Path) -> PathBuf {
     app_data.join("kits")
 }
 
-fn user_path(app_data: &Path, id: &str) -> Result<PathBuf, String> {
+pub(crate) fn user_path(app_data: &Path, id: &str) -> Result<PathBuf, String> {
     if !wugs_kit::valid_id(id) {
         return Err(format!("{id:?} is not a kit id"));
     }
@@ -253,7 +253,7 @@ fn user_path(app_data: &Path, id: &str) -> Result<PathBuf, String> {
 }
 
 /// Write by temp file and rename, so a crash never leaves half a kit.
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let parent = path.parent().expect("kits dir");
     fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
     let tmp = parent.join(format!(".{}.tmp", ulid()));
@@ -498,6 +498,7 @@ pub fn delete(app_data: &Path, id: &str) -> Result<KitsView, String> {
     if let Ok(layout) = crate::layout::layout_path(app_data, id) {
         let _ = fs::remove_file(layout);
     }
+    crate::packages::forget(app_data, id);
     // A deleted active kit falls back to Tongues in list(); make that stick.
     set_active(app_data, &list(app_data)?.active)?;
     list(app_data)
@@ -515,7 +516,7 @@ pub fn add_starter(app_data: &Path, id: &str) -> Result<KitEntry, String> {
     install_text(app_data, text)
 }
 
-fn install_text(app_data: &Path, text: &str) -> Result<KitEntry, String> {
+pub(crate) fn install_text(app_data: &Path, text: &str) -> Result<KitEntry, String> {
     let kit = wugs_kit::parse(text).map_err(|p| problems_text(&p))?;
     let path = user_path(app_data, &kit.id)?;
     if reserved(&kit.id) || path.exists() {
@@ -567,7 +568,7 @@ pub struct KitFileView {
     pub already_installed: bool,
 }
 
-fn staging(app_data: &Path) -> Result<PathBuf, String> {
+pub(crate) fn staging(app_data: &Path) -> Result<PathBuf, String> {
     let root = app_data.join("staging");
     fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     Ok(root.join(wugs_model::ulid()))

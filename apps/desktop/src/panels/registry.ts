@@ -4,6 +4,7 @@ import { conflictsPanel } from "./conflicts";
 import { devicesPanel } from "./devices";
 import { elicitPanel } from "./elicit";
 import { collocatesPanel } from "./collocates";
+import { packagesPanel } from "./packages";
 import { similarPanel } from "./similar";
 import { collexemesPanel } from "./collexemes";
 import { keywordsPanel } from "./keywords";
@@ -96,6 +97,7 @@ export const PANELS = {
   conflicts: conflictsPanel,
   devices: devicesPanel,
   kits: kitsPanel,
+  packages: packagesPanel,
   help: helpPanel,
 } satisfies Record<string, PanelDef>;
 
@@ -105,7 +107,7 @@ export const isPanelId = (name: string): name is PanelId => Object.hasOwn(PANELS
 
 /** Panels every kit offers: they look after the project and the app, not
  * one kind of linguistic work. The rest are tools a kit turns on. */
-const PLATFORM: ReadonlySet<PanelId> = new Set<PanelId>(["conflicts", "devices", "kits", "help"]);
+const PLATFORM: ReadonlySet<PanelId> = new Set<PanelId>(["conflicts", "devices", "kits", "packages", "help"]);
 
 export const isPlatformPanel = (id: string): boolean => isPanelId(id) && PLATFORM.has(id);
 

@@ -1813,3 +1813,43 @@ body::before {
 .fq-table.rd-table td.num, .fq-table.rd-table th:nth-child(n+4) { text-align: right; }
 .fq-table.rd-hits th:nth-child(n+4) { text-align: left; }
 .rd-table tbody tr { cursor: default; }
+
+/* Packages (roadmap 37): cards from the indexes, then the indexes themselves. */
+.pk-bar,
+.pk-add {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pk-bar input,
+.pk-add input {
+  flex: 1;
+  min-width: 0;
+}
+.pk-list,
+.pk-sources {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+.pk-card,
+.pk-sources li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.pk-card p,
+.pk-sources p {
+  margin: 4px 0 0;
+}
+.pk-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pk-head strong {
+  flex: 1;
+}
+.pk-from,
+.pk-sources code {
+  overflow-wrap: anywhere;
+}

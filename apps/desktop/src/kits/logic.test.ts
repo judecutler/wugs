@@ -223,7 +223,7 @@ test("every kit file in the repository names only panels this build has", () => 
     const enabled = /enabled = \[([^\]]*)\]/u.exec(toml)![1]!.replace(/#.*$/gmu, "");
     const tools = [...enabled.matchAll(/"([^"]+)"/gu)].map((m) => m[1]!);
     for (const t of tools) assert.ok(panels.has(t), `${kit}: ${t}`);
-    for (const m of toml.matchAll(/panel = "([^"]+)"/gu)) assert.ok(tools.includes(m[1]!) || ["conflicts", "devices", "kits", "help"].includes(m[1]!), `${kit} places ${m[1]}, which it does not offer`);
+    for (const m of toml.matchAll(/panel = "([^"]+)"/gu)) assert.ok(tools.includes(m[1]!) || ["conflicts", "devices", "kits", "packages", "help"].includes(m[1]!), `${kit} places ${m[1]}, which it does not offer`);
     seen += 1;
   }
   assert.ok(seen >= 4);

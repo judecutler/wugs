@@ -92,6 +92,8 @@ Updates, adjusted for field conditions:
 
 One place showing the person's setup as clusters by type (kits, models per capability, datasets, integrations, plugins), each card with version, size, licence, source and an update badge. A browsable marketplace beside it: drag a card into your setup (or click Add) to download, verify and enable it; drag it out to remove. Installing a kit pulls the packages it lists as dependencies. Installed packages work offline; browsing needs the network (labelled Online).
 
+*Built 2026-12-29 for kits (`src-tauri/src/packages.rs`):* indexes added by address (`https://` only), their catalogues kept for offline reading, cards with Add and Update, and an index's own tools in `services/index`. The same id in two indexes is two packages, so an index can never update a kit that came from another. An update keeps a person's changed kit as a copy and moves a changed example project aside. Not yet: models and datasets from an index, dragging a card, and update badges outside the panel.
+
 ## 7. What was adjusted from the original ask, and why
 
 - **"Automatically update" models:** the catalogue and the choice update automatically; large downloads ask first (an opt-in setting allows automatic downloads on unmetered connections). Field bandwidth makes silent gigabytes a real cost.

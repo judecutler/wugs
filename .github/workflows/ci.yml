@@ -29,6 +29,12 @@ jobs:
       - run: npm test
         working-directory: services/help
 
+  index-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 services/index/test_check_entries.py
+
   core:
     strategy:
       fail-fast: false

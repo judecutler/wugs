@@ -510,6 +510,17 @@ const LEXICON = [
     starters: window.__WUGS_SCREENS__.typology ? [{ id: window.__WUGS_SCREENS__.typology.id, name: window.__WUGS_SCREENS__.typology.name, subtitle: window.__WUGS_SCREENS__.typology.subtitle, summary: window.__WUGS_SCREENS__.typology.bundle.summary }] : [],
     broken: [{ file: "old-transcription.toml", problems: ["line 14, column 1: unknown section [scripts]; kits cannot carry scripts", "line 3, column 6: id must be letters, digits, dots and dashes"] }],
   };
+  // Packages: one index with a new kit, an update to one with changes, and a model.
+  const pkIndex = "https://index.example.org/catalogue.json";
+  const pkRow = (over) => ({ index: pkIndex, kind: "kit", version: "1.0.0", license: "CC-BY-4.0", authors: ["A. Tester"], bytes: 4200, files: 1, requires: [], standing: "new", installedVersion: "", edited: false, ...over });
+  const packages = {
+    indexes: [{ url: pkIndex, readAt: 1798300000, packages: 3, leftOut: 1, problem: "", public: false }],
+    packages: [
+      pkRow({ id: "tone-work", name: "Tone work", summary: "Pitch, contours and word melodies side by side, for a language with tone.", source: "https://github.com/tester/tone-work" }),
+      pkRow({ id: "treebank-desk", name: "Treebank desk", version: "0.3.0", summary: "Sentences, trees and word order for annotators.", source: "https://github.com/tester/treebank-desk", requires: [["model", "udpipe-english", "2.5"]], standing: "update", installedVersion: "0.2.0", edited: true }),
+      pkRow({ kind: "model", id: "udpipe-english", name: "UDPipe English", version: "2.5", summary: "Tags and parses English.", license: "CC-BY-SA-4.0", bytes: 17_000_000, source: "https://github.com/tester/udpipe-english", standing: "later" }),
+    ],
+  };
   const kitCode = ({ id }) =>
     id === sprint.id
       ? `[kit]\nid = "word-list-sprint"\nname = "Word-list sprint"\nsubtitle = "Elicitation"\nversion = "0.2.0"\ndescription = "Just the word lists, the lexicon and who said what."\n\n[tools]\nenabled = ["elicit", "lexicon", "search", "people"]\n\n[layout]\npanels = [\n  { panel = "elicit" },\n  { panel = "lexicon", place = "right", of = "elicit", width = 420 },\n  { panel = "search", place = "tab", of = "lexicon" },\n  { panel = "people", place = "below", of = "elicit", height = 240 },\n]\nactive = ["elicit"]\n\n[wug]\nbody = "#7a6cd8"\naccessories = ["crown", "scroll", "glasses"]\ncolours = { crown-shape = "#ffd135" }\n`
@@ -1205,6 +1216,22 @@ const LEXICON = [
       const entry = kitsView.kits.find((k) => k.kit.id === id);
       entry.kit = { ...entry.kit, bundle: { requires: [], ...entry.kit.bundle, ...sharing } };
       return entry;
+    },
+    packages_view: () => structuredClone(packages),
+    packages_refresh: () => structuredClone(packages),
+    packages_add_index: ({ address }) => {
+      packages.indexes.push({ url: `${address.replace(/\/$/u, "")}/catalogue.json`, readAt: 1798300000, packages: 0, leftOut: 0, problem: "", public: false });
+      return structuredClone(packages);
+    },
+    packages_remove_index: ({ url }) => {
+      packages.indexes = packages.indexes.filter((i) => i.url !== url);
+      return structuredClone(packages);
+    },
+    package_install: ({ id }) => {
+      const row = packages.packages.find((p) => p.id === id);
+      const updated = row.standing === "update";
+      Object.assign(row, { standing: "installed", installedVersion: row.version, edited: false });
+      return { kit: { id, name: row.name }, updated, keptAs: updated ? `${row.name} (mine)` : "", missing: row.requires, view: structuredClone(packages) };
     },
     kit_prepare: ({ folder }) => ({ folder: `${folder}/word-list-sprint-0.2.0-publish`, files: 1, bytes: 512 }),
     kit_add_starter: ({ id }) => {
