@@ -1551,6 +1551,28 @@ impl Projection {
         Ok(out)
     }
 
+    /// Every live segment of a text that has both times, with its tier (empty
+    /// when it has none): one read for what would be four per segment.
+    pub fn timed_segments(&self, text: &str) -> Result<Vec<(String, String, f64, f64)>, String> {
+        let mut s = self.db.prepare(
+            "SELECT f.target, t.value, a.value, b.value FROM fields f
+             JOIN entities e ON e.id=f.target AND e.kind='segment' AND e.tombstone=0
+             JOIN fields a ON a.target=f.target AND a.field='start'
+             JOIN fields b ON b.target=f.target AND b.field='end'
+             LEFT JOIN fields t ON t.target=f.target AND t.field='tier'
+             WHERE f.field='text' AND f.value=?1",
+        )?;
+        s.bind_text(1, &Value::str(text).to_json())?;
+        let mut out = Vec::new();
+        while s.step()? {
+            let num = |i| json::parse(&s.col_text(i)).ok().and_then(|v| v.as_f64());
+            let (Some(start), Some(end)) = (num(2), num(3)) else { continue };
+            let tier = json::parse(&s.col_text(1)).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            out.push((s.col_text(0), tier, start, end));
+        }
+        Ok(out)
+    }
+
     /// How many live segments each text has, those that hang from another
     /// segment (its translation) left out; texts with none are not listed.
     pub fn sentence_counts(&self) -> Result<std::collections::HashMap<String, usize>, String> {
