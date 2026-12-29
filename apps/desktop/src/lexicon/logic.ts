@@ -164,14 +164,17 @@ export function showLabel(rows: readonly ListRow[], s: { id: ListShow; label: st
 }
 
 /** What a lexicon table import did (`lexicon_table::import`). */
-export type TableImport = { entries: number; senses: number; unchanged: number; ambiguous: string[]; noLemma: number; columns: string[]; ignored: string[]; domains: number; domainsUnmatched: string[]; examples: number };
+export type TableImport = { entries: number; senses: number; unchanged: number; ambiguous: string[]; noLemma: number; columns: string[]; ignored: string[]; domains: number; domainsUnmatched: string[]; examples: number; updated: number; differ: string[]; gone: number };
 
 /** The toast after a lexicon table import, in words. */
 export function tableImportLines(r: TableImport): string[] {
   const n = (x: number, one: string, many: string) => `${x.toLocaleString("en")} ${x === 1 ? one : many}`;
   const lines = [
+    ...(r.updated > 0 ? [`${n(r.updated, "cell was", "cells were")} changed in the table, so the lexicon now says the same.`] : []),
     r.entries === 0 && r.senses === 0
-      ? "Nothing new: every row is in the lexicon already."
+      ? r.updated > 0
+        ? "No new words."
+        : "Nothing new: every row is in the lexicon already."
       : `Added ${n(r.entries, "entry", "entries")} and ${n(r.senses, "sense", "senses")}${r.unchanged > 0 ? `; ${n(r.unchanged, "row was", "rows were")} there already` : ""}.`,
     `Read ${r.columns.join(", ")}.`,
   ];
@@ -186,6 +189,8 @@ export function tableImportLines(r: TableImport): string[] {
     const shown = r.ambiguous.slice(0, 5).map((l) => `«${l}»`).join(", ");
     lines.push(`Not added: ${shown}${r.ambiguous.length > 5 ? " and others" : ""} ${r.ambiguous.length === 1 ? "names" : "name"} several entries; give those rows a homograph column.`);
   }
+  if (r.differ.length > 0) lines.push(`${n(r.differ.length, "entry was", "entries were")} changed both here and in the table, and ${r.differ.length === 1 ? "stays" : "stay"} as here (the first: «${r.differ[0]}»).`);
+  if (r.gone > 0) lines.push(`${n(r.gone, "row is", "rows are")} of a sense deleted here, so nothing was done with ${r.gone === 1 ? "it" : "them"}.`);
   if (r.noLemma > 0) lines.push(`${n(r.noLemma, "row has", "rows have")} no word and ${r.noLemma === 1 ? "was" : "were"} skipped.`);
   return lines;
 }

@@ -12,6 +12,7 @@ use wugs_core::LexiconRow;
 
 use crate::lexicon::{entry_view, lexicon_list};
 use crate::session::{project, Session};
+use crate::table_return::{bring_lexicon_back, lexicon_id_cell, LexiconReturned, ID_COLUMN};
 
 /// A table larger than this is refused; dictionaries are far smaller.
 const MAX_BYTES: usize = 20_000_000;
@@ -37,6 +38,12 @@ pub struct TableImport {
     pub domains_unmatched: Vec<String>,
     /// Example sentences of new senses.
     pub examples: usize,
+    /// Cells of a table exported from here that were changed in it
+    /// (`table_return`), the headwords of entries changed on both sides, and
+    /// rows whose sense was deleted here.
+    pub updated: usize,
+    pub differ: Vec<String>,
+    pub gone: usize,
 }
 
 fn name(header: &str) -> String {
@@ -150,8 +157,20 @@ pub fn import(session: &mut Session, path: &Path) -> Result<TableImport, String>
         return crate::cldf_import::import(session, path);
     }
     let (text, tabs) = crate::table_text::read_table(path, &["tsv", "tab", "txt"])?;
-    let (header, rows, _) = crate::table_text::records(&text, tabs)?;
+    let (header, mut rows, _) = crate::table_text::records(&text, tabs)?;
     let c = columns(&header)?;
+    let id_at = header.iter().position(|h| h.eq_ignore_ascii_case(ID_COLUMN));
+    let back = match id_at {
+        Some(at) => {
+            let fields: Vec<(usize, String)> = [(c.lemma, "lemma"), (c.category, "pos-of-speech"), (c.citation, "citation"), (c.gloss, "gloss"), (c.definition, "definition"), (c.usage, "usage")]
+                .into_iter()
+                .filter_map(|(i, f)| Some((i?, f.to_string())))
+                .chain(c.glosses.iter().map(|(i, tag)| (*i, format!("gloss:{tag}"))))
+                .collect();
+            bring_lexicon_back(project(session)?, &mut rows, at, |r| fields.iter().map(|(i, f)| (f.clone(), r[*i].clone())).collect())?
+        }
+        None => LexiconReturned::default(),
+    };
     let cell = |r: &Vec<String>, i: Option<usize>| i.and_then(|i| r.get(i)).map(|s| s.trim().to_string()).unwrap_or_default();
     // Domains by outline code (`1.1`, `1.1 Sky`) or by name; a table naming
     // domains in a project with none loads the SIL list first, as LIFT does.
@@ -188,11 +207,14 @@ pub fn import(session: &mut Session, path: &Path) -> Result<TableImport, String>
     Ok(TableImport {
         entries: r.entries,
         senses: r.senses,
-        unchanged: r.unchanged,
+        unchanged: r.unchanged + back.known,
+        updated: back.updated,
+        differ: back.differ,
+        gone: back.gone,
         ambiguous: r.ambiguous,
         no_lemma,
         columns: read.into_iter().filter_map(|(i, what)| i.map(|i| format!("{} → {what}", header[i].trim()))).collect(),
-        ignored: header.iter().enumerate().filter(|(i, h)| !used.contains(i) && !h.trim().is_empty()).map(|(_, h)| h.trim().to_string()).collect(),
+        ignored: header.iter().enumerate().filter(|(i, h)| !used.contains(i) && Some(*i) != id_at && !h.trim().is_empty()).map(|(_, h)| h.trim().to_string()).collect(),
         domains: r.domains,
         domains_unmatched: unmatched,
         examples: r.examples,
@@ -215,7 +237,7 @@ pub fn export(session: &mut Session, folder: &Path) -> Result<String, String> {
     let mut w = csv::WriterBuilder::new().from_writer(Vec::new());
     let mut head = vec!["lemma".to_string(), "homograph".into(), "category".into(), "citation".into(), "sense".into(), "gloss".into()];
     head.extend(tags.iter().map(|t| format!("gloss ({t})")));
-    head.extend(["definition".into(), "usage".into(), "semantic domains".into(), "example".into(), "example translation".into()]);
+    head.extend(["definition".into(), "usage".into(), "semantic domains".into(), "example".into(), "example translation".into(), ID_COLUMN.into()]);
     w.write_record(&head).map_err(|e| e.to_string())?;
     for v in &views {
         let senses = if v.senses.is_empty() { vec![None] } else { v.senses.iter().map(Some).collect() };
@@ -230,6 +252,12 @@ pub fn export(session: &mut Session, folder: &Path) -> Result<String, String> {
             let ex = s.and_then(|s| s.examples.first());
             rec.push(ex.map(|e| e.sentence.clone()).unwrap_or_default());
             rec.push(ex.map(|e| e.translation.clone()).unwrap_or_default());
+            let mut left = vec![("lemma".to_string(), v.lemma.clone()), ("pos-of-speech".into(), v.pos_of_speech.clone()), ("citation".into(), v.citation.clone())];
+            if let Some(s) = s {
+                left.extend([("gloss".into(), s.gloss.clone()), ("definition".into(), s.definition.clone()), ("usage".into(), s.usage.clone())]);
+                left.extend(tags.iter().map(|t| (format!("gloss:{t}"), s.glosses_by_lang.get(t).cloned().unwrap_or_default())));
+            }
+            rec.push(lexicon_id_cell(p, s.map_or(&v.id, |s| &s.id), &left));
             w.write_record(&rec).map_err(|e| e.to_string())?;
         }
     }
@@ -275,10 +303,35 @@ mod tests {
         let written = export(&mut session, &out).unwrap();
         let text = std::fs::read_to_string(&written).unwrap();
         assert!(text.starts_with('\u{feff}'));
-        assert!(text.contains("kuma,,n,,2,strength,force,,,,,"), "{text}");
+        assert!(text.contains("kuma,,n,,2,strength,force,,,,,,sen_"), "{text}");
         // What went out comes back in as nothing new.
         let back = import(&mut session, Path::new(&written)).unwrap();
-        assert_eq!((back.entries, back.senses), (0, 0), "{:?}", back.columns);
+        assert_eq!((back.entries, back.senses, back.updated, back.differ.len()), (0, 0, 0, 0), "{:?}", back.columns);
+        assert!(!back.ignored.contains(&ID_COLUMN.to_string()));
+        // Corrected in Excel: a gloss, a category (on one of its two rows), a
+        // definition filled in, a word added; one gloss was changed here as well.
+        let id = |gloss: &str| {
+            let p = project(&mut session).unwrap();
+            p.proj.entities_of_kind("sense").unwrap().into_iter().find(|s| p.proj.field_str(s, "gloss").unwrap().as_deref() == Some(gloss)).unwrap()
+        };
+        let mut id = id;
+        let (bear, strength, run) = (id("bear"), id("strength"), id("run"));
+        project(&mut session).unwrap().set_sense_gloss(&run, "race", None).unwrap();
+        let edited = text.replacen("kuma,,n,,1,bear,ours,a large animal", "kuma,,noun,,1,brown bear,ours,a large animal", 1).replacen(",strength,force,,", ",strength,force,bodily power,", 1).replacen(",run,courir", ",flee,courir", 1) + "tolo,,,,1,moon,,,,,,,\n";
+        std::fs::write(&written, &edited).unwrap();
+        let r = import(&mut session, Path::new(&written)).unwrap();
+        assert_eq!((r.entries, r.senses, r.updated, r.differ.clone(), r.gone), (1, 1, 3, vec!["lari".to_string()], 0));
+        let f = |s: &mut Session, id: &str, field: &str| project(s).unwrap().proj.field_str(id, field).unwrap().unwrap_or_default();
+        assert_eq!((f(&mut session, &bear, "gloss"), f(&mut session, &strength, "definition"), f(&mut session, &run, "gloss")), ("brown bear".into(), "bodily power".into(), "race".into()));
+        let kuma = f(&mut session, &bear, "lexeme");
+        assert_eq!(f(&mut session, &kuma, "pos-of-speech"), "noun");
+        // The same file again changes nothing; worked on further, it still comes back.
+        let r = import(&mut session, Path::new(&written)).unwrap();
+        assert_eq!((r.entries, r.senses, r.updated), (0, 0, 0));
+        std::fs::write(&written, edited.replace("brown bear", "sun bear")).unwrap();
+        assert_eq!(import(&mut session, Path::new(&written)).unwrap().updated, 1);
+        project(&mut session).unwrap().delete_sense(&bear).unwrap();
+        assert_eq!(import(&mut session, Path::new(&written)).unwrap().gone, 1);
         // Semantic domains by code or name (the SIL list loaded for them) and an example sentence.
         let more = out.join("more.csv");
         std::fs::write(&more, "Word,Gloss,Semantic domain,Example,Example translation\nlangit,sky,1.1 Sky; weather; Moonbeams,langit biru,a blue sky\n").unwrap();
@@ -287,7 +340,7 @@ mod tests {
         assert_eq!(r.domains_unmatched, vec!["Moonbeams".to_string()]);
         let written = export(&mut session, &out).unwrap();
         let text = std::fs::read_to_string(&written).unwrap();
-        assert!(text.contains("langit,,,,1,sky,,,,1.1 Sky; 1.1.3 Weather,langit biru,a blue sky"), "{text}");
+        assert!(text.contains("langit,,,,1,sky,,,,1.1 Sky; 1.1.3 Weather,langit biru,a blue sky,sen_"), "{text}");
         drop(session);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&out);

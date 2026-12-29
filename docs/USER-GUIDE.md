@@ -1099,6 +1099,8 @@ Export the text as **Spreadsheet**, open it in Excel, LibreOffice or Google Shee
 - A new row (with an empty `wugs id`) is added at the end of the text.
 - An emptied cell or a deleted row removes nothing here. Changes to the morphemes, glosses and times columns are not read.
 
+The lexicon works the same way: export it as **Spreadsheet**, correct words, categories, glosses, definitions and usage notes, or add rows, and bring it back with **Import a lexicon table…**. Each row knows its sense by its `wugs id`, so a corrected gloss replaces the old one and does not become a second sense. Semantic domains and examples are read from new rows only.
+
 ### Glossing kept in ELAN tiers
 
 When the file keeps its glossing in tiers of its own (a tier of words under the sentences, often a tier of morphs under the words and a tier of glosses on the morphs or the words, as Toolbox, FLEx and many ELAN templates lay them out), the message offers **Read as glossing**. wugs then makes those words and morphs the text's glossing, so they show in the Gloss panel, the Interlinear tab and the corpus tools, and takes the tiers away. A part-of-speech tier or a second gloss tier on the words or morphs is kept on each word or morph. An ELAN export writes the glossing back as tiers of its own (`utterance words`, `utterance morphs`, `utterance glosses`), with each kept tier under its words or morphs again by its own name. Words timed in their own tier (Time_Subdivision) keep their order but not their times, so leave the tiers as they are if you need those times on the Timeline. **Find an action** → **Read glossing from the text's ELAN tiers** offers the same for the text on screen. Importing the file again brings nothing back.

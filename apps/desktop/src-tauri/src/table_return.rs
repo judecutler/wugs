@@ -233,6 +233,105 @@ pub fn lines(r: &Returned) -> Vec<String> {
     out
 }
 
+/// What a lexicon table brought back, and the rows left for the ordinary import.
+#[derive(Debug, Default)]
+pub struct LexiconReturned {
+    pub known: usize,
+    pub updated: usize,
+    /// Headwords of entries with a cell changed both here and in the table.
+    pub differ: Vec<String>,
+    /// Rows whose sense was deleted here.
+    pub gone: usize,
+}
+
+/// The `wugs id` cell of a lexicon row: its sense (or entry, when it has none)
+/// and how each of its cells read when it left.
+pub fn lexicon_id_cell(p: &Project, id: &str, cells: &[(String, String)]) -> String {
+    let states: Vec<String> = cells.iter().map(|(name, v)| format!("{name}:{}", state(p, v))).collect();
+    format!("{id} {}", states.join(" "))
+}
+
+/// Bring back the rows that name a sense or an entry here: `cells` gives a row's
+/// `(field, value)` pairs, fields as `lexicon_id_cell` was given them. Those rows
+/// are taken out of `rows`.
+pub fn bring_lexicon_back(p: &mut Project, rows: &mut Vec<Vec<String>>, id_at: usize, cells: impl Fn(&[String]) -> Vec<(String, String)>) -> Result<LexiconReturned, String> {
+    let mut out = LexiconReturned::default();
+    let mut writes: Vec<(String, String, String)> = Vec::new();
+    let mut rest = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let marks = |s: &str| -> HashMap<String, String> { s.split_whitespace().filter_map(|m| m.rsplit_once(':')).map(|(n, h)| (n.to_string(), h.to_string())).collect() };
+    for r in std::mem::take(rows) {
+        let (id, left) = r[id_at].split_once(' ').unwrap_or((&r[id_at], ""));
+        let kind = p.proj.entity_kind(id)?;
+        let (sense, lexeme) = match kind.as_deref() {
+            Some("sense") => (Some(id.to_string()), p.proj.field_str(id, "lexeme")?.unwrap_or_default()),
+            Some("lexeme") => (None, id.to_string()),
+            _ => {
+                rest.push(r);
+                continue;
+            }
+        };
+        if p.proj.is_tombstoned(id)? || p.proj.is_tombstoned(&lexeme)? {
+            out.gone += 1;
+            continue;
+        }
+        if !seen.insert(id.to_string()) {
+            continue;
+        }
+        out.known += 1;
+        let left = marks(left);
+        let mut both = false;
+        for (field, theirs) in cells(&r) {
+            let of_entry = matches!(field.as_str(), "lemma" | "pos-of-speech" | "citation");
+            let Some(target) = (if of_entry { Some(&lexeme) } else { sense.as_ref() }) else { continue };
+            let theirs = p.proj.nfc(theirs.trim());
+            let here = p.proj.field_text(target, &field)?.unwrap_or_default();
+            let was = left.get(&field).cloned().unwrap_or_else(|| state(p, ""));
+            // An emptied cell is not a request to empty the entry.
+            if theirs.is_empty() || state(p, &theirs) == was || state(p, &theirs) == state(p, &here) {
+                continue;
+            }
+            let back = marks(&p.proj.field_str(target, RETURNED)?.unwrap_or_default());
+            let now = state(p, &here);
+            if now != was && back.get(&field) != Some(&now) {
+                both = true;
+            } else if !writes.iter().any(|(t, f, _)| t == target && *f == field) {
+                writes.push((target.clone(), field, theirs));
+            }
+        }
+        if both {
+            out.differ.push(p.proj.field_str(&lexeme, "lemma")?.unwrap_or_default());
+        }
+    }
+    *rows = rest;
+    let mut returned: std::collections::BTreeMap<String, HashMap<String, String>> = std::collections::BTreeMap::new();
+    for (target, field, v) in &writes {
+        match field.as_str() {
+            "lemma" | "pos-of-speech" | "citation" => p.set_lexeme_field(target, field, v)?,
+            "definition" | "usage" => p.set_sense_text(target, field, v)?,
+            "gloss" => p.set_sense_gloss(target, v, None)?,
+            _ => p.set_sense_gloss(target, v, Some(field.trim_start_matches("gloss:")))?,
+        };
+        if !returned.contains_key(target) {
+            returned.insert(target.clone(), marks(&p.proj.field_str(target, RETURNED)?.unwrap_or_default()));
+        }
+        let now = state(p, v);
+        returned.entry(target.clone()).or_default().insert(field.clone(), now);
+    }
+    if !returned.is_empty() {
+        let mut t = p.intent("table-return");
+        for (target, marks) in &returned {
+            let mut m: Vec<String> = marks.iter().map(|(n, h)| format!("{n}:{h}")).collect();
+            m.sort();
+            let kind = if writes.iter().any(|(t, f, _)| t == target && matches!(f.as_str(), "lemma" | "pos-of-speech" | "citation")) { "lexeme" } else { "sense" };
+            t.set(kind, target, wugs_core::SCOPE_LEXICON, RETURNED, Value::str(&m.join(" ")))?;
+        }
+        t.commit()?;
+    }
+    out.updated = writes.len();
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

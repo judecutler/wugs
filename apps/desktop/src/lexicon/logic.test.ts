@@ -102,7 +102,7 @@ test("the entry list can show the entries in no semantic domain", () => {
 });
 
 test("a lexicon table import is reported in words", () => {
-  const r = { entries: 2, senses: 3, unchanged: 1, ambiguous: ["lari"], noLemma: 1, columns: ["Headword → lemma", "English → gloss"], ignored: ["Colour"], domains: 0, domainsUnmatched: [], examples: 0 };
+  const r = { entries: 2, senses: 3, unchanged: 1, ambiguous: ["lari"], noLemma: 1, columns: ["Headword → lemma", "English → gloss"], ignored: ["Colour"], domains: 0, domainsUnmatched: [], examples: 0, updated: 0, differ: [], gone: 0 };
   assert.deepEqual(tableImportLines(r), [
     "Added 2 entries and 3 senses; 1 row was there already.",
     "Read Headword → lemma, English → gloss.",
@@ -111,6 +111,11 @@ test("a lexicon table import is reported in words", () => {
     "1 row has no word and was skipped.",
   ]);
   assert.equal(tableImportLines({ ...r, entries: 0, senses: 0, ambiguous: [], noLemma: 0, ignored: [] })[0], "Nothing new: every row is in the lexicon already.");
+  const back = tableImportLines({ ...r, entries: 0, senses: 0, updated: 2, differ: ["lari"], gone: 1 });
+  assert.equal(back[0], "2 cells were changed in the table, so the lexicon now says the same.");
+  assert.equal(back[1], "No new words.");
+  assert.ok(back.includes("1 entry was changed both here and in the table, and stays as here (the first: «lari»)."));
+  assert.ok(back.includes("1 row is of a sense deleted here, so nothing was done with it."));
   const extras = tableImportLines({ ...r, ambiguous: [], noLemma: 0, ignored: [], domains: 2, examples: 1, domainsUnmatched: ["Moonbeams"] });
   assert.deepEqual(extras.slice(2), [
     "The new senses came with 2 links to semantic domains and 1 example sentence.",
