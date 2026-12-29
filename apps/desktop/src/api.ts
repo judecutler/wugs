@@ -302,7 +302,7 @@ export type SourceRow = {
 };
 /** A recording's peak, loudness, noise floor and clips; null when its audio is not here. */
 export const recordingLevels = (args: { sourceId: string }) => invoke<import("./media/levels").Levels | null>("recording_levels", args);
-export const sourceSetDetail = (args: { source: string; key: string; value: string }) => invoke<SourceRow[]>("source_set_detail", args);
+export const sourceSetDetail = (args: { source: string; key: string; value: string; base?: string }) => invoke<SourceRow[]>("source_set_detail", args);
 
 export type SearchRow = {
   target: string;
@@ -602,7 +602,7 @@ export type ParadigmCell = { features: Record<string, string>; forms: ParadigmFo
 export type ParadigmView = { lexeme: string; cells: ParadigmCell[]; others: ParadigmForm[] };
 export type ParadigmEdit = { paradigm: ParadigmView; notes: string[] };
 export const lexiconParadigm = (args: { id: string; axes: ParadigmAxis[] }) => invoke<ParadigmView>("lexicon_paradigm", args);
-export const lexiconFillCell = (args: { id: string; formId: string | null; features: Record<string, string>; surface: string; axes: ParadigmAxis[] }) =>
+export const lexiconFillCell = (args: { id: string; formId: string | null; features: Record<string, string>; surface: string; axes: ParadigmAxis[]; base?: string }) =>
   invoke<ParadigmEdit>("lexicon_fill_cell", args);
 export const lexiconDeleteForm = (args: { id: string; formId: string; axes: ParadigmAxis[] }) => invoke<ParadigmEdit>("lexicon_delete_form", args);
 /** The project's own paradigm templates (settings `paradigm-template:<id>`), by name. */
@@ -740,7 +740,7 @@ export const sealProject = (args: { folder: string; date: string }) => invoke<Se
 /** A text's document metadata and every key the project uses (src-tauri/src/metadata.rs). */
 export const textMetadata = (args: { textId: string }) => invoke<import("./metadata/logic").MetaView>("text_metadata", args);
 /** Set one key of a text's metadata; an empty value clears it. */
-export const setTextMetadata = (args: { textId: string; key: string; value: string }) => invoke<import("./metadata/logic").MetaView>("set_text_metadata", args);
+export const setTextMetadata = (args: { textId: string; key: string; value: string; base?: string }) => invoke<import("./metadata/logic").MetaView>("set_text_metadata", args);
 /** Tagging and parsing (src-tauri/src/morphosyntax.rs): UDPipe's program and model spaCy's Python and pipeline and Stanza's Python and language on this computer, and whether the project allows the web service. */
 export type SpacySetup = { python: string | null; pipeline: string | null; about: string | null };
 export type MorphosyntaxSetup = { local: { program: string | null; model: string | null }; spacy: SpacySetup; stanza: SpacySetup; webOk: boolean };

@@ -438,9 +438,10 @@ export const mediaPanel: PanelDef = {
           const save = () => {
             const next = field.value.trim();
             if (next === sent) return;
+            const base = sent;
             sent = next;
             void attempt(async () => {
-              sources = await sourceSetDetail({ source: src.id, key, value: next });
+              sources = await sourceSetDetail({ source: src.id, key, value: next, base });
               // Saving on leaving a field must not redraw under the next one.
               if (list.contains(document.activeElement)) detailsPending = true;
               else drawList();

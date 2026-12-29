@@ -84,6 +84,11 @@ pub struct Project {
     typed_over: Option<TypedOver>,
 }
 
+/// What a value reads as where a person types over it: text, or a name's full form.
+fn said(v: &Value) -> &str {
+    v.as_str().or_else(|| v.get("full").and_then(Value::as_str)).unwrap_or("")
+}
+
 /// What a field showed when a person began typing over it.
 struct TypedOver {
     target: String,
@@ -932,7 +937,7 @@ impl<'a> Txn<'a> {
                 let proj = &self.project.proj;
                 let now = proj.field(target, field)?;
                 if let Some(t) = self.project.typed_over.as_ref().filter(|t| resolving && t.target == target && t.field == field) {
-                    let theirs = now.as_ref().is_some_and(|(v, hlc)| v.as_str().unwrap_or("") != t.shown && !hlc.ends_with(self.project.device()));
+                    let theirs = now.as_ref().is_some_and(|(v, hlc)| said(v) != t.shown && !hlc.ends_with(self.project.device()));
                     if theirs {
                         // Another device's value arrived while the person typed:
                         // they never saw it, so this write does not settle it.

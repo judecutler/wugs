@@ -366,8 +366,8 @@ fn text_metadata(s: State<SessionThread>, text_id: String) -> Result<metadata::M
 
 /// Set one metadata key of a text; an empty value clears it.
 #[tauri::command(async)]
-fn set_text_metadata(s: State<SessionThread>, text_id: String, key: String, value: String) -> Result<metadata::MetaView, String> {
-    s.run(move |s| metadata::set_text_metadata(s, &text_id, &key, &value))
+fn set_text_metadata(s: State<SessionThread>, text_id: String, key: String, value: String, base: Option<String>) -> Result<metadata::MetaView, String> {
+    s.run(move |s| session::typed_over(s, &text_id, &session::detail_field(&key, &[]), base.as_deref(), |s| metadata::set_text_metadata(s, &text_id, &key, &value)))
 }
 
 /// Every detail's values across the project, for picking texts by one.
@@ -1552,8 +1552,9 @@ fn lexicon_fill_cell(
     features: std::collections::BTreeMap<String, String>,
     surface: String,
     axes: Vec<lexicon::Axis>,
+    base: Option<String>,
 ) -> Result<lexicon::ParadigmEdit, String> {
-    s.run(move |s| lexicon::lexicon_fill_cell(s, &id, form_id.as_deref(), &features, &surface, &axes))
+    s.run(move |s| session::typed_over(s, form_id.as_deref().unwrap_or(""), "form", base.as_deref(), |s| lexicon::lexicon_fill_cell(s, &id, form_id.as_deref(), &features, &surface, &axes)))
 }
 
 #[tauri::command(async)]
@@ -1571,8 +1572,8 @@ fn person_add(s: State<SessionThread>, name: String, role: String) -> Result<peo
     s.run(move |s| people::add_person(s, &name, &role))
 }
 #[tauri::command(async)]
-fn person_set_name(s: State<SessionThread>, person: String, name: String) -> Result<people::PeopleView, String> {
-    s.run(move |s| people::set_name(s, &person, &name))
+fn person_set_name(s: State<SessionThread>, person: String, name: String, base: Option<String>) -> Result<people::PeopleView, String> {
+    s.run(move |s| session::typed_over(s, &person, "names", base.as_deref(), |s| people::set_name(s, &person, &name)))
 }
 #[tauri::command(async)]
 fn person_set_roles(s: State<SessionThread>, person: String, roles: Vec<String>) -> Result<people::PeopleView, String> {
@@ -1605,8 +1606,8 @@ fn field_session_delete(s: State<SessionThread>, session: String) -> Result<fiel
     s.run(move |s| field_sessions::delete(s, &session))
 }
 #[tauri::command(async)]
-fn person_set_detail(s: State<SessionThread>, person: String, key: String, value: String) -> Result<people::PeopleView, String> {
-    s.run(move |s| people::set_detail(s, &person, &key, &value))
+fn person_set_detail(s: State<SessionThread>, person: String, key: String, value: String, base: Option<String>) -> Result<people::PeopleView, String> {
+    s.run(move |s| session::typed_over(s, &person, &session::detail_field(&key, &[]), base.as_deref(), |s| people::set_detail(s, &person, &key, &value)))
 }
 #[tauri::command(async)]
 fn person_delete(s: State<SessionThread>, person: String) -> Result<people::PeopleView, String> {
@@ -2432,8 +2433,8 @@ fn list_sources(s: State<SessionThread>) -> Result<Vec<SourceRow>, String> {
 
 /// Set (or clear) one of a recording's details (date, place, recorded by…).
 #[tauri::command(async)]
-fn source_set_detail(s: State<SessionThread>, source: String, key: String, value: String) -> Result<Vec<SourceRow>, String> {
-    s.run(move |session| session::set_source_detail(session, &source, &key, &value))
+fn source_set_detail(s: State<SessionThread>, source: String, key: String, value: String, base: Option<String>) -> Result<Vec<SourceRow>, String> {
+    s.run(move |s| session::typed_over(s, &source, &session::detail_field(&key, &["date", "place"]), base.as_deref(), |s| session::set_source_detail(s, &source, &key, &value)))
 }
 
 #[tauri::command(async)]

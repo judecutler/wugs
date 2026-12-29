@@ -1058,7 +1058,7 @@ export const lexiconPanel: PanelDef = {
         return h(
           "span",
           { className: "lx-pdg-form" },
-          cell(cellKey(e.id, features, i), f.form, label, (v) => run(() => lexiconFillCell({ id: e.id, formId: f.id, features, surface: v, axes }), false, t), { size: 12 }),
+          cell(cellKey(e.id, features, i), f.form, label, (v, base) => run(() => lexiconFillCell({ id: e.id, formId: f.id, features, surface: v, axes, base }), false, t), { size: 12 }),
           del,
         );
       });

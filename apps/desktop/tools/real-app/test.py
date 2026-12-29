@@ -297,6 +297,14 @@ def two_devices_pair_work_apart_and_agree(app, files):
         desk.run(sync, port)
         said = [x.run(has + "return [await api.conflictCount(), (await api.glossGet(at)).words.flatMap((w) => w.morphs)[0].gloss];") for x in (app, desk)]
         check(said == [[1, "canine"]] * 2, said)
+        # And with a text's details, a person's name and a recording's: each saved over what its field showed.
+        app.run("const T = store.getState().texts[0].id; await api.setTextMetadata({ textId: T, key: 'Genre', value: 'tale' }); await api.peopleCommand('person_add', { name: 'Ayse', role: 'speaker' });")
+        desk.run(sync, port)
+        app.run("const T = store.getState().texts[0].id; await api.setTextMetadata({ textId: T, key: 'Genre', value: 'folktale', base: 'tale' }); const p = (await api.peopleCommand('people_view')).people[0]; await api.peopleCommand('person_set_name', { person: p.id, name: 'Ayşe Kaya', base: 'Ayse' });")
+        desk.run("await api.syncNow({ addr: '127.0.0.1:' + args[0] }); const T = store.getState().texts[0].id; await api.setTextMetadata({ textId: T, key: 'Genre', value: 'myth', base: 'tale' }); const p = (await api.peopleCommand('people_view')).people[0]; await api.peopleCommand('person_set_name', { person: p.id, name: 'Ayşe K.', base: 'Ayse' });", port)
+        desk.run(sync, port)
+        said = [x.run("return await api.conflictCount();") for x in (app, desk)]
+        check(said == [3, 3], said)
 
         # A lost device is turned away.
         app.run("const d = await show('devices'); await press(d, 'Mark lost…'); await press(d, 'Mark lost'); await until(() => [...d.querySelectorAll('.badge')].some((b) => b.textContent === 'lost'), 'the mark');")

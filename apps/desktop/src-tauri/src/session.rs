@@ -776,6 +776,12 @@ pub fn typed_over<T>(session: &mut Session, target: &str, field: &str, base: Opt
     out
 }
 
+/// The field a detail is kept in; `own` are the keys the entity has as fields of its own.
+pub fn detail_field(key: &str, own: &[&str]) -> String {
+    let key = wugs_core::metadata::key_of(key).unwrap_or_default();
+    if own.contains(&key.as_str()) { key } else { format!("meta:{key}") }
+}
+
 pub fn conflict_count(session: &mut Session) -> Result<i64, String> {
     project(session)?.proj.open_conflict_count()
 }
