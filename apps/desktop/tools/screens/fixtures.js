@@ -521,6 +521,16 @@ const LEXICON = [
       pkRow({ kind: "model", id: "udpipe-english", name: "UDPipe English", version: "2.5", summary: "Tags and parses English.", license: "CC-BY-SA-4.0", bytes: 17_000_000, source: "https://github.com/tester/udpipe-english", standing: "later" }),
     ],
   };
+  // Gathering from the web: a finished job with one page of each kind.
+  const web = { exists: false, running: false, seeds: [], maxPages: 200, delaySeconds: 3, asked: 0, kept: 0, waiting: 0, left: { robots: 0, reserved: 0, short: 0, duplicate: 0, other: 0, failed: 0 }, ended: "" };
+  const webPage = (n, over) => ({ url: `https://news.example.org/${n}`, title: `Page ${n}`, site: "news.example.org", date: "2026-11-02", licence: "", words: 420, reads: "yes", foreign: 0, repeated: 0, sample: "Kesi tuna lomi rape sitela, naku melo tira kesi. Lomi tuna rasike pelo nasi tukera, simo lara kesi peta.", like: "", here: false, ...over });
+  const webPages = [
+    webPage(1, { title: "Rape sitela kesi", licence: "CC BY 4.0", words: 812 }),
+    webPage(2, { title: "Tuna lomi", foreign: 2, repeated: 1 }),
+    webPage(3, { title: "Mika silo raketi", like: "https://news.example.org/1" }),
+    webPage(4, { title: "Budget statement", reads: "no", sample: "The committee shall transmit the annual budget to the chamber." }),
+    webPage(5, { title: "Naku", reads: "unsure", words: 60 }),
+  ];
   const kitCode = ({ id }) =>
     id === sprint.id
       ? `[kit]\nid = "word-list-sprint"\nname = "Word-list sprint"\nsubtitle = "Elicitation"\nversion = "0.2.0"\ndescription = "Just the word lists, the lexicon and who said what."\n\n[tools]\nenabled = ["elicit", "lexicon", "search", "people"]\n\n[layout]\npanels = [\n  { panel = "elicit" },\n  { panel = "lexicon", place = "right", of = "elicit", width = 420 },\n  { panel = "search", place = "tab", of = "lexicon" },\n  { panel = "people", place = "below", of = "elicit", height = 240 },\n]\nactive = ["elicit"]\n\n[wug]\nbody = "#7a6cd8"\naccessories = ["crown", "scroll", "glasses"]\ncolours = { crown-shape = "#ffd135" }\n`
@@ -1216,6 +1226,20 @@ const LEXICON = [
       const entry = kitsView.kits.find((k) => k.kit.id === id);
       entry.kit = { ...entry.kit, bundle: { requires: [], ...entry.kit.bundle, ...sharing } };
       return entry;
+    },
+    web_view: () => ({ ...web }),
+    web_start: ({ seeds, maxPages, delaySeconds }) => {
+      Object.assign(web, { exists: true, running: true, seeds: [...web.seeds, ...seeds.map((s) => `https://${s}/`)], maxPages, delaySeconds });
+      const first = { ...web };
+      Object.assign(web, { running: false, asked: 31, kept: 5, waiting: 0, left: { ...web.left, short: 9, robots: 2 }, ended: "It has read every page it could find." });
+      return first;
+    },
+    web_stop: () => null,
+    web_clear: () => Object.assign(web, { exists: false, seeds: [], kept: 0 }) && { ...web },
+    web_review: () => ({ judged: true, pages: structuredClone(webPages) }),
+    web_import: ({ urls }) => {
+      for (const p of webPages) p.here ||= urls.includes(p.url);
+      return { text: null, lines: [`${urls.length} new texts.`] };
     },
     packages_view: () => structuredClone(packages),
     packages_refresh: () => structuredClone(packages),

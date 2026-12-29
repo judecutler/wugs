@@ -1853,3 +1853,53 @@ body::before {
 .pk-sources code {
   overflow-wrap: anywhere;
 }
+
+/* Gather from the web (roadmap 75). */
+.gt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.gt-sites {
+  display: block;
+}
+.gt-sites textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  font-family: var(--font-mono, monospace);
+  resize: vertical;
+}
+.gt-status {
+  font-weight: 600;
+}
+.gt-pages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.gt-pages li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.gt-pages label {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.gt-pages p {
+  margin: 4px 0 0 24px;
+}
+.gt-line,
+.gt-note {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.gt-sample {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
