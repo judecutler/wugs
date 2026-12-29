@@ -1066,6 +1066,19 @@ A message reports what wugs imported, and the new text is selected. The import r
 An ELAN file names its recording. When that recording is on this computer (where the file says, or in the same folder as the `.eaf`, as ELAN itself looks), wugs imports it too and links it to the text, so the text opens with its sound; the message after the import says so. A CHAT file's `@Media:` line and an EXMARaLDA file's referenced file are followed the same way, when the recording sits beside the file. A Praat TextGrid or an Audacity label track names no recording, so wugs looks for one with the same name beside it (`story.TextGrid` and `story.wav`), as Praat and Audacity users keep them. Otherwise, import the audio with **Import audio…** on the Timeline and pick it there.
 
 
+### Work on a text in ELAN and bring it back
+
+Export the text as ELAN, change it in ELAN, save, and import the same file. It goes back into the text it came from, and the message says what happened:
+
+- What you changed in ELAN is changed here: moved boundaries, retyped text.
+- New annotations are added.
+- A segment that was changed both in ELAN and here stays as it is here, and the message names the first. Compare it with the file and settle it by hand.
+- An annotation you deleted in ELAN stays here. Delete it on the Timeline as well.
+
+You can go back and forth with one file as often as you like. The words, morphs and glosses tiers are for reading in ELAN: changes to them are not brought back.
+
+Files exported before this version say less about themselves. Their annotations are matched by track and times, and one that differs is left as it is here.
+
 ### Glossing kept in ELAN tiers
 
 When the file keeps its glossing in tiers of its own (a tier of words under the sentences, often a tier of morphs under the words and a tier of glosses on the morphs or the words, as Toolbox, FLEx and many ELAN templates lay them out), the message offers **Read as glossing**. wugs then makes those words and morphs the text's glossing, so they show in the Gloss panel, the Interlinear tab and the corpus tools, and takes the tiers away. A part-of-speech tier or a second gloss tier on the words or morphs is kept on each word or morph. An ELAN export writes the glossing back as tiers of its own (`utterance words`, `utterance morphs`, `utterance glosses`), with each kept tier under its words or morphs again by its own name. Words timed in their own tier (Time_Subdivision) keep their order but not their times, so leave the tiers as they are if you need those times on the Timeline. **Find an action** → **Read glossing from the text's ELAN tiers** offers the same for the text on screen. Importing the file again brings nothing back.

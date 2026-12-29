@@ -18,6 +18,29 @@ pub const F_TIER_TEXT: &str = "x.elan.text";
 /// HEADER properties written by export and honoured by import.
 pub const PROP_TEXT: &str = "wugs.text";
 pub const PROP_TITLE: &str = "wugs.title";
+/// Which annotation is which segment, and what each looked like when the
+/// file left (`state`): `a1 seg_… 0123456789abcdef; …`. ELAN keeps a file's
+/// properties and annotation ids, so a file fixed there and brought back is
+/// matched to the text it came from, and only what changed there changes here.
+pub const PROP_SEGMENTS: &str = "wugs.segments";
+/// The state of a segment when a returned file last made or changed it, so
+/// the same file can go back and forth many times.
+pub const F_RETURNED: &str = "x.elan.returned";
+
+/// A segment's times and text in one value; times to the millisecond, as ELAN writes them.
+pub fn state(start: Option<f64>, end: Option<f64>, content: &str) -> String {
+    let ms = |t: Option<f64>| t.map(|t| format!("{}", t.round())).unwrap_or_default();
+    format!("{:016x}", fnv1a(&format!("{}|{}|{}", ms(start), ms(end), content.trim())))
+}
+
+pub fn fnv1a(s: &str) -> u64 {
+    s.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+/// An id XML takes and ELAN reads back: other importers' origins (a FLEx GUID may start with a digit) are not.
+pub fn is_annotation_id(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
 
 /// Linguistic types of the analysis tiers export writes from the glossing
 /// (words, morphs, glosses). They are derived from tokens and morphs, so

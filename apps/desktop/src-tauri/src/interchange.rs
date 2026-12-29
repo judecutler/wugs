@@ -257,6 +257,25 @@ pub(crate) fn same_text(p: &wugs_core::Project, title: &str, units: &[String]) -
     same_text_among(p, &candidates, units)
 }
 
+/// What a file exported from wugs and changed in ELAN brought back.
+fn elan_return_lines(r: &wugs_elan::ImportReport) -> Vec<String> {
+    let one = |n: usize, a: &'static str, b: &'static str| if n == 1 { a } else { b };
+    let mut out = Vec::new();
+    if r.segments_updated > 0 {
+        let n = r.segments_updated;
+        out.push(format!("{} changed in the file, so {} brought up to date here.", plural(n, "segment was", "segments were"), one(n, "it is", "they are")));
+    }
+    if let Some(first) = r.segments_differ.first() {
+        let (n, first) = (r.segments_differ.len(), first.chars().take(60).collect::<String>());
+        out.push(format!("{} changed both here and in the file, and {} as here (the first: «{first}»).", plural(n, "segment was", "segments were"), one(n, "stays", "stay")));
+    }
+    if r.segments_missing > 0 {
+        let n = r.segments_missing;
+        out.push(format!("{} no longer in the file and {} here. Delete {} on the Timeline if you meant to.", plural(n, "segment is", "segments are"), one(n, "stays", "stay"), one(n, "it", "them")));
+    }
+    out
+}
+
 /// Which of these texts (already found by title) holds exactly these units.
 pub(crate) fn same_text_among(p: &wugs_core::Project, candidates: &[String], units: &[String]) -> Result<Option<String>, String> {
     let (_, transcription) = crate::concordance::corpus_tiers(p)?;
@@ -410,6 +429,7 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
                 plural(r.segments_created, "segment", "segments"),
                 plural(r.segments_skipped, "segment was", "segments were")
             ));
+            lines.extend(elan_return_lines(&r));
             (Some(r.text), false)
         }
         Format::FlexText => {

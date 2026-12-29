@@ -127,6 +127,19 @@ def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, file
 
 
 @step
+def a_text_fixed_in_elan_comes_back_once(app, files):
+    path, before = app.run("const T = store.getState().texts.find((t) => t.title.startsWith('Counting')); const e = await api.exportText({ textId: T.id, format: 'elan', folder: args[0] }); return [e.path, (await api.getText({ textId: T.id })).segments.length];", str(files))
+    eaf = Path(path)
+    text = eaf.read_text(encoding="utf-8")
+    check('TIME_VALUE="2720"' in text and "wugs:" not in text, text[:2000])
+    eaf.write_text(text.replace('TIME_VALUE="2720"', 'TIME_VALUE="2700"'), encoding="utf-8")
+    lines, segments = app.run("const r = await api.importFile({ path: args[0] }); await store.refreshAll(); return [r.lines, (await api.getText({ textId: r.text })).segments];", path)
+    check(len(segments) == before, f"{before} segments became {len(segments)}: {lines}")
+    # The sentence and its translation share that boundary.
+    check(sum(s["endMs"] == 2700 for s in segments) == 2 and any("brought up to date" in x for x in lines), lines)
+
+
+@step
 def ready_made_corpora_come_in(app, files):
     app.run("await api.importFile({ path: args[0] }); await store.refreshAll();", str(files / "ours.txt"))
     seen, lines, ticks = app.run(
