@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deletedLines, deletedToggle, deleteLabel, found, nextShown } from "./logic.ts";
+import { drawn, deletedLines, deletedToggle, deleteLabel, found, nextShown } from "./logic.ts";
 
 const list = [
   { id: "a", title: "Hadithi ya Mbweha" },
@@ -28,4 +28,12 @@ test("deleting says what went and how to get it back", () => {
   assert.deepEqual(deletedLines([list[2]!]), ["Deleted «(untitled)».", "Bring it back any time under Deleted texts."]);
   assert.deepEqual(deletedLines(list), ["Deleted 3 texts.", "Bring them back any time under Deleted texts."]);
   assert.equal(deletedToggle(1200), "Deleted texts (1,200)");
+});
+
+test("a long list is drawn in part, with the text on screen always in it", () => {
+  const rows = Array.from({ length: 10 }, (_, i) => ({ id: `t${i}` }));
+  assert.deepEqual(drawn(rows, "t9", 20), { rows, more: 0 });
+  assert.deepEqual(drawn(rows, "t1", 3), { rows: rows.slice(0, 3), more: 7 });
+  assert.deepEqual(drawn(rows, "t9", 3), { rows: [rows[9], ...rows.slice(0, 3)], more: 6 });
+  assert.equal(drawn(rows, "gone", 3).more, 7);
 });

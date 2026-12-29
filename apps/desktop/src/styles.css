@@ -111,7 +111,8 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 
 .new-text { display: flex; gap: 6px; margin-bottom: 10px; }
 .new-text input { flex: 1; min-width: 0; }
-.text-list { list-style: none; margin: 0; padding: 0; }
+/* Its own scroll, so the buttons under a long list stay in reach. */
+.text-list { list-style: none; margin: 0; padding: 0; max-height: 45vh; overflow-y: auto; overflow-wrap: anywhere; }
 .text-list li {
   display: flex;
   justify-content: space-between;
@@ -119,6 +120,7 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
+.text-list .count { flex: none; overflow-wrap: normal; }
 .text-list li:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
 .text-list li.selected { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent-bright); font-weight: 600; }
 .text-list li:focus-visible { outline: var(--focus-ring, 2px solid var(--accent)); outline-offset: -2px; }

@@ -15,13 +15,18 @@ function refresh(project: string) {
   if (asking !== null) return;
   asking = Promise.all([metadataValues().catch(() => [] as MetaValues[]), corpusTracks().catch(() => []), speakerValues().catch(() => [] as [string, [string, number][]][])])
     .then(([values, tracks, speakers]) => {
-      cache = { project, at: Date.now(), values, tracks, speakers };
+      // The same answer again keeps the same lists, so no picker is built again for it.
+      const last = cache?.project === project ? cache : null;
+      const kept = <T>(now: T, was: T | undefined): T => (was !== undefined && JSON.stringify(was) === JSON.stringify(now) ? was : now);
+      cache = { project, at: Date.now(), values: kept(values, last?.values), tracks: kept(tracks, last?.tracks), speakers: kept(speakers, last?.speakers) };
     })
     .finally(() => {
       asking = null;
       for (const again of [...waiting]) again();
     });
 }
+
+const drawnFor = new WeakMap<HTMLSelectElement, readonly unknown[]>();
 
 /**
  * Fill `select` with the scopes, keeping `value` when it is still offered
@@ -42,6 +47,15 @@ export function fillScopes(select: HTMLSelectElement, value: string, again: () =
     waiting.delete(again);
   }
   const values = cache?.project === project ? cache.values : [];
+  // Thousands of texts make thousands of options: build them again only when something changed.
+  const mine = cache?.project === project ? cache : null;
+  const key = [project, whole, mine?.values, mine?.tracks, mine?.speakers, s.texts];
+  const had = drawnFor.get(select);
+  if (had !== undefined && had.every((x, i) => x === key[i])) {
+    select.value = value;
+    if (select.selectedIndex < 0) select.value = "";
+    return select.value;
+  }
   const groups = whereOptions(values, s.texts.length);
   const options: HTMLElement[] = [h("option", { value: "", textContent: whole })];
   if (s.texts.length > 0) options.push(h("optgroup", { label: "One text" }, ...s.texts.map((t) => h("option", { value: t.id, textContent: t.title || t.id }))));
@@ -53,7 +67,8 @@ export function fillScopes(select: HTMLSelectElement, value: string, again: () =
   const speakers = speakerOptions(cache?.project === project ? cache.speakers : []);
   if (speakers.length > 0) options.push(h("optgroup", { label: "Speakers by detail" }, ...speakers.map((o) => h("option", { value: o.value, textContent: o.label }))));
   select.replaceChildren(...options);
-  const offered = [...select.querySelectorAll("option")].some((o) => o.value === value);
+  drawnFor.set(select, key);
+  const offered = [...select.options].some((o) => o.value === value);
   select.value = offered ? value : "";
   return select.value;
 }

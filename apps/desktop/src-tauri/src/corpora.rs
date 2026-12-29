@@ -432,6 +432,18 @@ fn sample(name: &str, items: usize, take: usize) -> HashSet<usize> {
     out
 }
 
+/// A document's first line as its title: on a web page that is most often
+/// the headline. Cut between words at about 80 letters.
+fn first_words(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| l.chars().any(char::is_alphanumeric)).unwrap_or("");
+    let words = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() <= 80 {
+        return words;
+    }
+    let cut: String = words.chars().take(80).collect();
+    format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |(a, _)| a))
+}
+
 /// A text ready to be written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ready {
@@ -550,7 +562,8 @@ pub fn read(asked: &Asked, model: Option<&Model>, mut write: impl FnMut(Vec<Read
                     let units: Vec<(String, String)> = crate::plaintext::segments(&i.text).0.into_iter().map(|u| (u, String::new())).collect();
                     if !units.is_empty() {
                         held += units.len();
-                        let title = [&i.title, &i.url].into_iter().find(|t| !t.is_empty()).map_or_else(|| format!("{name} {:05}", here + 1), |t| t.chars().take(200).collect());
+                        let title = if i.title.is_empty() { first_words(&i.text) } else { i.title.chars().take(200).collect() };
+                        let title = if title.is_empty() { format!("{name} {:05}", here + 1) } else { title };
                         let site = url::Url::parse(&i.url).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default();
                         let details = vec![("source", if i.url.is_empty() { name.clone() } else { i.url }), ("publisher", site), ("date", i.date), ("collection", name.clone()), ("genre", "web".into())];
                         waiting.push(finish(title, units, details, &i.licence, &licence, &asked.date));
@@ -830,11 +843,14 @@ mod tests {
         let session = std::cell::RefCell::new(session);
         let r = import(&session, &ask(&file, 100, false, ""));
         assert_eq!(r.lines, ["3 new texts, 4 sentences. Each keeps where it came from in its details.", "2 have no licence, so they are marked restricted: find out what is allowed before you publish from them.", "1 document was twice in the file and came in once."]);
-        let m = details(&mut session.borrow_mut(), "https://www.a.example/1");
+        let m = details(&mut session.borrow_mut(), "Kesi mopa.");
         assert_eq!((m["publisher"].as_str(), m["date"].as_str(), m["licence"].as_str(), m["access"].as_str(), m["collection"].as_str()), ("a.example", "2023-05-02", "unknown", "restricted", "kan_clean"));
-        let m = details(&mut session.borrow_mut(), "https://b.example/2");
+        let m = details(&mut session.borrow_mut(), "Tela mopa kesi.");
         assert_eq!((m["licence"].as_str(), m["access"].as_str()), ("CC BY 4.0", "open"));
-        details(&mut session.borrow_mut(), "kan_clean 00004");
+        assert_eq!(m["source"], "https://b.example/2");
+        assert_eq!(first_words("\n --- \n Kesi  mopa\nTela"), "Kesi mopa");
+        assert_eq!(first_words(&"mopa ".repeat(40)), format!("{}…", ["mopa"; 16].join(" ")));
+        assert_eq!(first_words("…"), "");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -895,7 +911,7 @@ mod tests {
             .unwrap();
             out
         };
-        assert_eq!(titles(false).last().unwrap(), "s 00010");
+        assert_eq!(titles(false).last().unwrap(), "Kesi 9.");
         assert_eq!((titles(true).len(), titles(true)), (10, titles(true)));
         assert_ne!(titles(true), titles(false));
         let _ = std::fs::remove_dir_all(&d);
