@@ -1783,15 +1783,54 @@ impl Projection {
     /// when it has no list (the `members` view). Ids a winning list leaves out are hidden, not
     /// deleted: they stay in the log and come back if a list names them.
     pub fn members(&self, parent: &str) -> Result<Vec<String>, String> {
-        let mut s = self
-            .db
-            .prepare("SELECT child FROM members WHERE parent_ref=?1 ORDER BY ord, child")?;
+        // What the `members` view says for one parent (`members_as_the_view`
+        // in the tests holds the two together), with the list read once: the
+        // view parses it twice for every child, and every reader of words
+        // and morphs comes through here.
+        let mut lists: [Option<Vec<Value>>; 2] = [None, None];
+        for (slot, field) in lists.iter_mut().zip(["tokens", "morphs"]) {
+            if let Some((Value::Arr(ids), _)) = self.field(parent, field)? {
+                *slot = Some(ids);
+            }
+        }
+        let mut s = self.db.prepare(
+            "SELECT r.field='token', c.id, p.value FROM fields r
+             JOIN entities c ON c.id=r.target AND c.tombstone=0
+              AND c.kind=CASE r.field WHEN 'segment' THEN 'token' ELSE 'morph' END
+             LEFT JOIN fields p ON p.target=c.id AND p.field='pos'
+             WHERE r.field IN ('segment','token') AND r.value=?1",
+        )?;
         s.bind_text(1, &Value::str(parent).to_json())?;
-        let mut out = Vec::new();
+        let mut out: Vec<(usize, String, String)> = Vec::new();
         while s.step()? {
+            let child = s.col_text(1);
+            match &lists[s.col_i64(0) as usize] {
+                Some(ids) => {
+                    if let Some(at) = ids.iter().position(|v| v.as_str() == Some(child.as_str())) {
+                        out.push((at, String::new(), child));
+                    }
+                }
+                None => {
+                    let pos = s.col_opt_text(2).and_then(|v| json::parse(&v).ok()).and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                    out.push((0, pos, child));
+                }
+            }
+        }
+        drop(s);
+        out.sort();
+        Ok(out.into_iter().map(|(_, _, child)| child).collect())
+    }
+
+    /// `members` as the view answers it.
+    #[cfg(test)]
+    fn members_as_the_view(&self, parent: &str) -> Vec<String> {
+        let mut s = self.db.prepare("SELECT child FROM members WHERE parent_ref=?1 ORDER BY ord, child").unwrap();
+        s.bind_text(1, &Value::str(parent).to_json()).unwrap();
+        let mut out = Vec::new();
+        while s.step().unwrap() {
             out.push(s.col_text(0));
         }
-        Ok(out)
+        out
     }
 
     /// Hidden edits under one segment: on tokens its list leaves out, and on
@@ -2235,6 +2274,50 @@ mod tests {
         run(&mut c, "delete", "text", &text, None, Value::Null);
         assert!(counts(None, &[&other]).is_empty(), "nor a deleted text");
         assert!(counts(Some("txt_none"), &[&other]).is_empty());
+    }
+
+    /// Random moves, lists (with strangers, repeats, or no list at all),
+    /// deletions and restores: `members` and the view never differ.
+    #[test]
+    fn members_reads_what_the_view_defines() {
+        let mut seed: u64 = 7;
+        let mut rnd = move |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        let p = Projection::open_memory().unwrap();
+        let mut stats = ApplyStats::default();
+        let mut clock = Clock::new("dvc_A".into());
+        let make = |clock: &mut Clock, stats: &mut ApplyStats, kind: &str, prefix: &str, fields: Vec<(&str, Value)>| {
+            let id = new_id(prefix);
+            p.apply(&op(clock, "prs_A", "create", kind, &id, None, Value::obj(fields), None), stats).unwrap();
+            id
+        };
+        let segs: Vec<String> = (0..3).map(|_| make(&mut clock, &mut stats, "segment", "seg", vec![])).collect();
+        let toks: Vec<String> = (0..8).map(|i| make(&mut clock, &mut stats, "token", "tok", vec![("segment", Value::str(&segs[i % 3])), ("pos", Value::str(&format!("a{}", (i * 5) % 4)))])).collect();
+        let mors: Vec<String> = (0..10).map(|i| make(&mut clock, &mut stats, "morph", "mor", vec![("token", Value::str(&toks[i % 4]))])).collect();
+        let mut seen = 0;
+        for _ in 0..600 {
+            let of_tokens = rnd(2) == 0;
+            let (parents, children, parent_kind, kind, list, link) = if of_tokens { (&segs, &toks, "segment", "token", "tokens", "segment") } else { (&toks, &mors, "token", "morph", "morphs", "token") };
+            let parent = &parents[rnd(parents.len())];
+            let child = &children[rnd(children.len())];
+            let o = match rnd(6) {
+                0 => op(&mut clock, "prs_A", "set", kind, child, Some(link), Value::str(parent), None),
+                1 => op(&mut clock, "prs_A", "set", kind, child, Some("pos"), Value::str(&format!("b{}", rnd(5))), None),
+                2 => op(&mut clock, "prs_A", "delete", kind, child, None, Value::Null, None),
+                3 => op(&mut clock, "prs_A", "restore", kind, child, None, Value::Null, None),
+                4 => op(&mut clock, "prs_A", "set", parent_kind, parent, Some(list), Value::Null, None),
+                _ => op(&mut clock, "prs_A", "set", parent_kind, parent, Some(list), Value::Arr((0..rnd(6)).map(|_| Value::str(&children[rnd(children.len())])).collect()), None),
+            };
+            p.apply(&o, &mut stats).unwrap();
+            for parent in segs.iter().chain(&toks) {
+                let got = p.members(parent).unwrap();
+                assert_eq!(got, p.members_as_the_view(parent));
+                seen += got.len();
+            }
+        }
+        assert!(seen > 1000, "the walk met members: {seen}");
     }
 
     #[test]
