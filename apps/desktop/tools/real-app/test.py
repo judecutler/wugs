@@ -100,11 +100,14 @@ def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, file
         """const r = await api.importFile({ path: args[0] }); await store.refreshAll(); await store.selectText(r.text); const t = await show('timeline'); await wait(500);
         const { placed } = await import('/src/timeline/placed.ts'); const s = store.getState().text; const over = placed(s.segments).filter((x) => x.follows);
         // One translation removed, so there is an empty place to write in.
-        const tier = s.tiers.find((x) => x.kind === 'symbolic-association'); const gone = s.segments.find((x) => x.tier === tier.id); await api.deleteSegment({ textId: s.id, segmentId: gone.id }); await store.refreshText(); await press(t, 'Fit'); await wait(300);
+        const tier = s.tiers.find((x) => x.kind === 'symbolic-association'); const gone = s.segments.find((x) => x.tier === tier.id); await api.deleteSegment({ textId: s.id, segmentId: gone.id }); await store.refreshText(); await press(t, 'Fit');
+        const spot = () => { const r = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); return `${r.top} ${r.height}`; };
+        for (let was = '', still = 0; still < 10; still = spot() === was ? still + 1 : 0) { was = spot(); await wait(100); }
+        addEventListener('dblclick', (e) => (window.__double = [e.clientX, e.clientY, spot()]), { capture: true, once: true });
         const host = store.getState().text.segments.find((x) => x.id === gone.parent); const row = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); const c = t.querySelector('canvas').getBoundingClientRect();
         const [m, sec] = t.querySelector('.tl-clock-total').textContent.split(':').map(Number); const length = (m * 60 + sec) * 1000;
         if (row.bottom > t.getBoundingClientRect().bottom) throw new Error('the track is out of sight');
-        return { dependent: over.length, tier: tier.id, host: host.id, x: c.left + (c.width * (host.startMs + host.endMs)) / 2 / length, y: row.top + row.height / 2 };""",
+        return { dependent: over.length, tier: tier.id, host: host.id, x: c.left + (c.width * (host.startMs + host.endMs)) / 2 / length, y: row.top + row.height / 2, row: spot(), screen: [innerWidth, innerHeight, devicePixelRatio] };""",
         str(eaf),
     )
     check(at["dependent"] > 0, "no annotation took its time from another")
@@ -113,7 +116,7 @@ def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, file
         """const e = await until(() => document.querySelector('input.tl-edit:not([hidden])'), 'the text box'); type(e, 'written here'); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         return until(() => store.getState().text.segments.find((x) => x.content === 'written here'), 'the new annotation');"""
     )
-    check(new["parent"] == at["host"] and new["tier"] == at["tier"] and new["startMs"] is None, new)
+    check(new["parent"] == at["host"] and new["tier"] == at["tier"] and new["startMs"] is None, [new, at, app.run("return window.__double;")])
 
 
 @step
