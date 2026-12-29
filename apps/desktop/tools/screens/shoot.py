@@ -443,6 +443,34 @@ def main():
                 run.shot("state-pitch-readout", run.page.locator(".panel-timeline"))
                 run.page.locator(".panel-timeline .praat-bar button", has_text="Pitch").click()
 
+            # A text renamed; one chosen, deleted and brought back by Undo.
+            run.front("texts", "Texts")
+            tx = run.page.locator(".panel-texts .texts-box")
+            tx.locator("button", has_text="Rename").click()
+            was = tx.locator(".texts-rename input").input_value()
+            tx.locator(".texts-rename input").fill("Counting, first take")
+            tx.locator(".texts-rename input").press("Enter")
+            tx.locator(".text-list li.selected", has_text="Counting, first take").wait_for()
+            tx.locator("button", has_text="Rename").click()
+            tx.locator(".texts-rename input").fill(was)
+            tx.locator(".texts-rename input").press("Enter")
+            tx.locator(".texts-rename").wait_for(state="detached")
+            before = tx.locator(".text-list li").count()
+            tx.locator("button", has_text="Delete…").click()
+            tx.locator(".text-list li input:checked").click()
+            last = tx.locator(".text-list li").last
+            last.locator("input").check()
+            run.shot("state-texts-delete", run.page.locator(".panel-texts"))
+            tx.locator(".texts-delete").click()
+            tx.locator("button", has_text="Deleted texts (1)").click()
+            tx.locator(".texts-gone li").wait_for()
+            if tx.locator(".text-list:not(.texts-gone) li").count() != before - 1:
+                failures.append("Texts: deleting a text left it in the list")
+            run.shot("state-texts-deleted", run.page.locator(".panel-texts"))
+            run.page.locator(".toast button", has_text="Undo").click()
+            tx.locator(".texts-gone").wait_for(state="detached")
+            if tx.locator(".text-list li").count() != before:
+                failures.append("Texts: Undo did not bring the text back")
             # The Language row offers Glottolog's matches as a name is typed.
             run.front("texts", "Texts")
             run.page.locator(".panel-texts input[aria-label='Language: Name']").fill("tur")

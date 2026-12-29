@@ -762,6 +762,10 @@ export const webStop = () => invoke<void>("web_stop");
 export const webClear = () => invoke<import("./gather/logic").Job>("web_clear");
 export const webReview = () => invoke<import("./gather/logic").Review>("web_review");
 export const webImport = (args: { urls: string[] }) => invoke<{ text: string | null; lines: string[] }>("web_import", args);
+export const renameText = (args: { textId: string; title: string }) => invoke<void>("rename_text", args);
+export const deleteTexts = (args: { textIds: string[] }) => invoke<void>("delete_texts", args);
+export const restoreTexts = (args: { textIds: string[] }) => invoke<void>("restore_texts", args);
+export const deletedTexts = () => invoke<{ id: string; title: string; segments: number }[]>("deleted_texts");
 export const wikipediaImport = (args: { wiki: string; titles: string[]; random: number; date: string }) => invoke<{ text: string | null; lines: string[] }>("wikipedia_import", args);
 /** Bring in a CSV or TSV of document metadata, one row per text. */
 export const importMetadata = (args: { path: string }) => invoke<import("./metadata/logic").MetaImport>("import_metadata", args);

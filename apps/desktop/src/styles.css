@@ -121,6 +121,14 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 }
 .text-list li:hover { background: color-mix(in srgb, var(--panel) 60%, transparent); }
 .text-list li.selected { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent-bright); font-weight: 600; }
+.text-list li:focus-visible { outline: var(--focus-ring, 2px solid var(--accent)); outline-offset: -2px; }
+.text-list label { display: flex; gap: 8px; flex: 1; cursor: pointer; }
+.texts-box > input[type="search"] { width: 100%; margin-bottom: 4px; }
+.texts-actions, .texts-rename { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.texts-rename input { flex: 1 1 140px; min-width: 0; }
+.texts-gone { border-top: 1px dashed var(--line); }
+.texts-gone li { cursor: default; align-items: center; gap: 8px; }
+.texts-gone li > span:first-child { flex: 1; }
 .count { color: inherit; opacity: 0.6; font-variant-numeric: tabular-nums; }
 
 .share { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }

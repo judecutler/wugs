@@ -1634,6 +1634,38 @@ impl Project {
         t.commit().map(Some)
     }
 
+    /// Take texts out of the project: each one's own tombstone, in its own
+    /// scope, and nothing below it, so `restore_text` brings it back whole.
+    /// Every reader leaves out what belongs to a deleted text.
+    pub fn delete_texts(&mut self, texts: &[String]) -> Result<(), String> {
+        for t in texts {
+            self.require(t, "text")?;
+        }
+        for text in texts {
+            let mut t = self.intent("delete-text");
+            t.delete("text", text, text);
+            t.commit()?;
+        }
+        Ok(())
+    }
+
+    /// Bring deleted texts back; one that is not deleted is left as it is.
+    pub fn restore_texts(&mut self, texts: &[String]) -> Result<(), String> {
+        for t in texts {
+            if self.proj.entity_kind(t)?.as_deref() != Some("text") {
+                return Err(format!("no such text: {t}"));
+            }
+        }
+        for text in texts {
+            if self.proj.is_tombstoned(text)? {
+                let mut t = self.intent("restore-text");
+                t.restore("text", text, text);
+                t.commit()?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn set_text_source(&mut self, text: &str, source: Option<&str>) -> Result<CommitResult, String> {
         self.require(text, "text")?;
         if let Some(s) = source {

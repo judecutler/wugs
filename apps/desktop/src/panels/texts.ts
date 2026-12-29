@@ -26,6 +26,7 @@ import { importSessions, projectTitle, setProjectTitle } from "../api";
 import { alignLine, pairNote, toWrite, writtenLine, type Alignment } from "../align/logic";
 import { alignPreview, alignWrite } from "../api";
 import { loanSources, tableImportLines } from "../lexicon/logic";
+import { textList } from "../texts/list";
 import { sliced, type PanelDef } from "./panel";
 import { provide } from "../palette/registry";
 
@@ -893,6 +894,7 @@ export const textsPanel: PanelDef = {
   title: "Texts",
   create() {
     const el = h("div", { className: "panel panel-texts" });
+    const texts = textList();
     const slice = () => {
       const s = getState();
       return s.kind === "open" ? `${s.info.projectId}|${s.text?.id ?? ""}|${JSON.stringify(s.texts)}` : "closed";
@@ -916,21 +918,7 @@ export const textsPanel: PanelDef = {
         title,
         h("button", { type: "submit", textContent: "New text" }),
       );
-      const list =
-        s.texts.length === 0
-          ? h("p", { className: "empty", textContent: "No texts yet. Make one above, or import a file from ELAN, FLEx, Praat or Toolbox below." })
-          : h(
-              "ul",
-              { className: "text-list" },
-              ...s.texts.map((t) =>
-                h(
-                  "li",
-                  { className: t.id === s.text?.id ? "selected" : "", onclick: () => void selectText(t.id) },
-                  h("span", { textContent: t.title || "(untitled)" }),
-                  h("span", { className: "count", textContent: String(t.segments) }),
-                ),
-              ),
-            );
+      texts.draw(s.info.projectId, s.texts, s.text?.id ?? null);
       const text = s.text;
       const share = h(
         "section",
@@ -1193,7 +1181,7 @@ export const textsPanel: PanelDef = {
       // A redraw keeps focus on the details field in use.
       const active = document.activeElement as HTMLElement | null;
       const focusKey = active !== null && el.contains(active) && active.closest(".meta") !== null ? active.dataset.key : undefined;
-      el.replaceChildren(form, list, text === null ? h("span") : detailsSection(text, draw), share);
+      el.replaceChildren(form, texts.element, text === null ? h("span") : detailsSection(text, draw), share);
       if (focusKey !== undefined) el.querySelector<HTMLElement>(`.meta [data-key="${CSS.escape(focusKey)}"]`)?.focus();
     };
     const view = sliced(el, slice, draw);

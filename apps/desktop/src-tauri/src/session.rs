@@ -341,6 +341,25 @@ pub fn list_texts(session: &mut Session) -> Result<Vec<TextRow>, String> {
     Ok(rows)
 }
 
+/// A deleted text, for the list they are brought back from.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedText {
+    pub id: String,
+    pub title: String,
+    pub segments: usize,
+}
+
+/// Deleted texts, the last made first.
+pub fn deleted_texts(session: &mut Session) -> Result<Vec<DeletedText>, String> {
+    let p = project(session)?;
+    let mut rows = Vec::new();
+    for id in p.proj.deleted_of_kind("text")?.into_iter().rev() {
+        rows.push(DeletedText { title: p.proj.field_str(&id, "title")?.unwrap_or_default(), segments: p.proj.children_by_ref("text", &id, "segment")?.len(), id });
+    }
+    Ok(rows)
+}
+
 /// The text's linked recording, if it is a live source whose audio is in
 /// the blob store; a cleared link (null), a deleted source or one without
 /// media is none.
@@ -1017,7 +1036,10 @@ pub fn search(session: &mut Session, query: &str, scope: SearchScope) -> Result<
         if hit.kind == "annotation" {
             let kind = p.proj.field_str(&hit.target, "kind")?.unwrap_or_default();
             match p.proj.field_str(&hit.target, "target")? {
-                Some(seg) if (kind == "note" || kind == wugs_core::topics::TOPIC_KIND) && p.proj.entity_kind(&seg)?.as_deref() == Some("segment") && !p.proj.is_tombstoned(&seg)? => {
+                Some(seg) if (kind == "note" || kind == wugs_core::topics::TOPIC_KIND) && p.proj.entity_kind(&seg)?.as_deref() == Some("segment")
+                    && !p.proj.is_tombstoned(&seg)?
+                    && !p.proj.field_str(&seg, "text")?.map(|t| p.proj.is_tombstoned(&t)).transpose()?.unwrap_or(false) =>
+                {
                     hit.target = seg;
                     hit.kind = "segment".into();
                     hit.field = kind;

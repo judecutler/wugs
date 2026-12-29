@@ -319,6 +319,18 @@ CREATE TABLE IF NOT EXISTS fts_map(
 );
 ";
 
+/// SQL: whether `target` is a deleted text or a segment, word or morph of
+/// one. Nothing below a deleted text is touched, so all of it is there
+/// again when the text comes back.
+fn in_deleted_text(target: &str) -> String {
+    format!("EXISTS (
+  WITH RECURSIVE up(id, n) AS (
+    SELECT {target}, 0
+    UNION ALL
+    SELECT json_extract(f.value, '$'), n + 1 FROM up JOIN fields f ON f.target = up.id AND f.field IN ('text', 'segment', 'token') WHERE n < 3)
+  SELECT 1 FROM up JOIN entities x ON x.id = up.id WHERE x.kind = 'text' AND x.tombstone = 1)")
+}
+
 /// The device part of an encoded HLC (`{millis}-{counter}-{device}`).
 fn hlc_device(hlc: &str) -> &str {
     hlc.splitn(3, '-').nth(2).unwrap_or("")
@@ -1607,6 +1619,17 @@ impl Projection {
         Ok(out)
     }
 
+    /// Deleted entities of one kind, ordered by id.
+    pub fn deleted_of_kind(&self, kind: &str) -> Result<Vec<String>, String> {
+        let mut s = self.db.prepare("SELECT id FROM entities WHERE kind=?1 AND tombstone=1 ORDER BY id")?;
+        s.bind_text(1, kind)?;
+        let mut out = Vec::new();
+        while s.step()? {
+            out.push(s.col_text(0));
+        }
+        Ok(out)
+    }
+
     /// Every `(target, field)` whose field name starts with `prefix` (such as
     /// `x.asr:`), from one range scan of the field index.
     pub fn fields_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
@@ -1642,9 +1665,11 @@ impl Projection {
              FROM search_fts f
              JOIN fts_map m ON m.id = f.rowid
              JOIN entities e ON e.id = m.target
-             WHERE search_fts MATCH ?1 AND e.tombstone = 0 {}
+             WHERE search_fts MATCH ?1 AND e.tombstone = 0 {} {}
              ORDER BY bm25(search_fts), m.target
              LIMIT {}",
+            // Asked of every match, so only when there is a deleted text.
+            if self.deleted_of_kind("text")?.is_empty() { String::new() } else { format!("AND NOT {}", in_deleted_text("m.target")) },
             if kinds.is_empty() {
                 String::new()
             } else {
@@ -1773,15 +1798,17 @@ impl Projection {
     /// A conflict on a deleted entity stays in the table (it reopens with a
     /// restore) but is not listed: there is nothing left to show it on.
     pub fn open_conflicts(&self) -> Result<Vec<OpenConflict>, String> {
-        let mut s = self.db.prepare(
+        let mut s = self.db.prepare(&format!(
             "SELECT c.target, c.field, e.kind, f.op_id, f.hlc, f.verb, f.value,
                     h.op_id, h.hlc, COALESCE(h.value, 'null')
                FROM conflicts c
                JOIN entities e ON e.id=c.target AND e.tombstone=0
                JOIN fields f ON f.target=c.target AND f.field=c.field
                JOIN field_heads h ON h.target=c.target AND h.field=c.field AND h.op_id=c.loser_op
+              WHERE NOT {}
               ORDER BY c.target, c.field, h.hlc",
-        )?;
+            in_deleted_text("c.target")
+        ))?;
         let mut out: Vec<OpenConflict> = Vec::new();
         while s.step()? {
             let (target, field) = (s.col_text(0), s.col_text(1));
@@ -1814,10 +1841,12 @@ impl Projection {
 
     /// How many fields `open_conflicts` lists: the badge count.
     pub fn open_conflict_count(&self) -> Result<i64, String> {
-        let mut s = self.db.prepare(
+        let mut s = self.db.prepare(&format!(
             "SELECT COUNT(DISTINCT c.target || char(0) || c.field) FROM conflicts c
-               JOIN entities e ON e.id=c.target AND e.tombstone=0",
-        )?;
+               JOIN entities e ON e.id=c.target AND e.tombstone=0
+              WHERE NOT {}",
+            in_deleted_text("c.target")
+        ))?;
         s.step()?;
         Ok(s.col_i64(0))
     }

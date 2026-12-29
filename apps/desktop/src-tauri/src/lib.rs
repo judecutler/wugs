@@ -479,6 +479,26 @@ fn create_text(s: State<SessionThread>, title: String) -> Result<String, String>
     s.run(move |s| session::create_text(s, &title))
 }
 
+#[tauri::command(async)]
+fn rename_text(s: State<SessionThread>, text_id: String, title: String) -> Result<(), String> {
+    s.run(move |s| session::project(s)?.set_text_title(&text_id, &title).map(|_| ()))
+}
+
+#[tauri::command(async)]
+fn delete_texts(s: State<SessionThread>, text_ids: Vec<String>) -> Result<(), String> {
+    s.run(move |s| session::project(s)?.delete_texts(&text_ids))
+}
+
+#[tauri::command(async)]
+fn restore_texts(s: State<SessionThread>, text_ids: Vec<String>) -> Result<(), String> {
+    s.run(move |s| session::project(s)?.restore_texts(&text_ids))
+}
+
+#[tauri::command(async)]
+fn deleted_texts(s: State<SessionThread>) -> Result<Vec<session::DeletedText>, String> {
+    s.run(session::deleted_texts)
+}
+
 /// What reading a SayMore project did.
 #[derive(serde::Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -2946,6 +2966,10 @@ pub fn run() {
         track_speakers,
         export_typology,
         wikipedia_import,
+        rename_text,
+        delete_texts,
+        restore_texts,
+        deleted_texts,
         web_view,
         web_start,
         web_stop,

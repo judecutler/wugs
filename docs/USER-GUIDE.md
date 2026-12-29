@@ -71,6 +71,16 @@ You can put a kit you made in a public GitHub repository, so anyone can find and
 
 The folder holds the files for your repository, a readme, and an entry for the wugs index with the hash of each file. wugs sends nothing. The public index is not open yet, so keep the entry for later. People can already install the kit from your repository.
 
+## Rename, delete and bring back texts
+
+The list at the top of the **Texts** panel holds every text of the project. With eight texts or more, a box above it finds one by its title.
+
+- **Rename** changes the title of the text on screen.
+- **Delete…** shows a box beside each text. Tick the ones to delete, then press the button that says how many. The text goes from every list, search and count, with its sentences, words, glosses and notes. Its recording stays in the Media panel.
+- **Deleted texts** lists what you deleted. **Bring back** returns a text as it was, glosses and notes included. **Undo** in the message after a delete does the same.
+
+A deleted text is hidden, not erased. wugs keeps the full history of a project, so the text is still in the project folder and in every package you seal. If a speaker asks you to destroy a text, deleting it here is not enough: do not share the project folder or its sealed packages.
+
 ## Arrange the workspace
 
 The workspace is made of panels: Timeline, Media, Texts, Transcribe, Gloss, Lexicon, Elicit, Search, Speech assist, People, Devices, and Conflicts. Panels that share a space are stacked like pages behind binder dividers. The dividers rest as a thin coloured edge along the top of each panel and rise when you move the pointer to that edge, pushing the panel down a little so nothing is covered. Click a divider to bring its panel to the front. Drag a divider to move its panel, or drop it on another panel to stack them. wugs remembers your arrangement.
