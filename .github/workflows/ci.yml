@@ -99,6 +99,16 @@ jobs:
         working-directory: apps/desktop
       - run: cargo build
         working-directory: apps/desktop/src-tauri
+      # WebView2 no longer takes its debugging port from the variable msedgedriver
+      # sets (actions/runner-images#14738), but it still takes it from this policy.
+      # Only this throwaway machine is told so; the app opens no port of its own.
+      - name: Let the driver reach the app's webview
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'wugs-desktop.exe' -Value '--remote-debugging-port=0' -PropertyType String -Force | Out-Null
       - run: python3 tools/real-app/test.py --out real-app-shots
         shell: bash
         working-directory: apps/desktop
