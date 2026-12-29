@@ -48,9 +48,35 @@ impl TextMerger for LoroMerger {
     }
 }
 
+/// What a field should say when someone began typing over `base` and finished
+/// with `typed` while another edit made it `now`: both changes, merged as two
+/// devices' edits are.
+pub fn merge_typed(base: &str, typed: &str, now: &str) -> Result<String, String> {
+    if now == base || typed == now {
+        return Ok(typed.to_string());
+    }
+    if typed == base {
+        return Ok(now.to_string());
+    }
+    let (theirs, _) = LoroMerger.edit(&[], Some((base, 1)), now, 2)?;
+    let (mine, _) = LoroMerger.edit(&[], Some((base, 1)), typed, 3)?;
+    LoroMerger.resolve(&[theirs, mine])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_over_an_older_text_keeps_what_arrived_meanwhile() {
+        let m = |b, t, n| merge_typed(b, t, n).unwrap();
+        assert_eq!(m("köpekler geldi", "işte köpekler geldi", "köpekler geldi burada"), "işte köpekler geldi burada");
+        assert_eq!(m("geldi", "geldi.", "geldi"), "geldi.", "nothing arrived");
+        assert_eq!(m("geldi", "geldi", "geldi mi"), "geldi mi", "nothing typed");
+        assert_eq!(m("geldi", "gel", "gel"), "gel", "the same change twice");
+        assert_eq!(m("", "bir", "iki").chars().count(), 6, "two first words both stay");
+        assert_eq!(m("köpek geldi", "köpek", "köpek geldi dün"), "köpek dün", "a deletion takes only what the person saw");
+    }
 
     #[test]
     fn genesis_is_byte_identical_across_peers() {

@@ -5,7 +5,7 @@
 //! Severity contract: `Warn` never blocks anything; `Hold` blocks only
 //! incoming sync (quarantine). Local commits always proceed, findings attached.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wugs_model::{looks_like_id, Op, Value};
 use wugs_projection::Projection;
@@ -205,6 +205,28 @@ impl Validator for GlossPresent {
 }
 
 // ---------------------------------------------------------------- #3
+/// One tier's segments of one text, by start.
+#[derive(Default)]
+struct Lane {
+    spans: Vec<(f64, f64, String)>,
+    /// The latest end up to and including each span.
+    reach: Vec<f64>,
+}
+
+impl Lane {
+    fn sort(&mut self) {
+        self.spans.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        let mut far = f64::NEG_INFINITY;
+        self.reach = self.spans.iter().map(|s| { far = far.max(s.1); far }).collect();
+    }
+
+    /// The spans that share some time with `start..end`, latest first.
+    fn overlapping(&self, start: f64, end: f64) -> impl Iterator<Item = &(f64, f64, String)> {
+        let before = self.spans.partition_point(|s| s.0 < end);
+        (0..before).rev().take_while(move |&i| self.reach[i] > start).map(|i| &self.spans[i]).filter(move |s| s.1 > start)
+    }
+}
+
 /// No overlapping intervals within one time-aligned tier of one text. Hold.
 pub struct TierOverlap;
 
@@ -220,6 +242,9 @@ impl Validator for TierOverlap {
                 segments.insert(op.target.clone());
             }
         }
+        // Each text is read once and each tier sorted once, so a whole
+        // recording's segments in one txn cost no more than their number.
+        let mut texts: BTreeMap<String, BTreeMap<String, Lane>> = BTreeMap::new();
         for seg in segments {
             if p.is_tombstoned(&seg)? {
                 continue;
@@ -233,28 +258,24 @@ impl Validator for TierOverlap {
                 continue;
             };
             let tier = p.field_str(&seg, "tier")?.unwrap_or_default();
-            for sib in p.children_by_ref("text", &text, "segment")? {
-                if sib == seg {
-                    continue;
+            if !texts.contains_key(&text) {
+                let mut lanes: BTreeMap<String, Lane> = BTreeMap::new();
+                for (id, tier, s, e) in p.timed_segments(&text)? {
+                    lanes.entry(tier).or_default().spans.push((s, e, id));
                 }
-                if p.field_str(&sib, "tier")?.unwrap_or_default() != tier {
-                    continue;
-                }
-                let (Some(s2), Some(e2)) =
-                    (p.field_num(&sib, "start")?, p.field_num(&sib, "end")?)
-                else {
-                    continue;
-                };
-                if start < e2 && s2 < end {
-                    findings.push(Finding {
-                        code: "tier-overlap",
-                        severity: Severity::Hold,
-                        target: seg.clone(),
-                        message: format!(
-                            "segment [{start}..{end}]ms overlaps sibling {sib} [{s2}..{e2}]ms on the same tier"
-                        ),
-                    });
-                }
+                lanes.values_mut().for_each(Lane::sort);
+                texts.insert(text.clone(), lanes);
+            }
+            let Some(lane) = texts.get(&text).and_then(|t| t.get(&tier)) else { continue };
+            for (s2, e2, sib) in lane.overlapping(start, end).filter(|(_, _, id)| *id != seg) {
+                findings.push(Finding {
+                    code: "tier-overlap",
+                    severity: Severity::Hold,
+                    target: seg.clone(),
+                    message: format!(
+                        "segment [{start}..{end}]ms overlaps sibling {sib} [{s2}..{e2}]ms on the same tier"
+                    ),
+                });
             }
         }
         Ok(findings)
@@ -598,6 +619,26 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].severity, Severity::Hold);
         let _ = s1;
+    }
+
+    #[test]
+    fn a_long_span_is_found_past_short_ones_and_other_tiers_do_not_count() {
+        let mut fx = Fx::new();
+        let (txt, _) = fx.create("text", "txt", vec![]);
+        let at = |fx: &mut Fx, tier: &str, s: f64, e: f64| {
+            fx.create("segment", "seg", vec![("text", Value::str(&txt)), ("tier", Value::str(tier)), ("start", Value::Num(s)), ("end", Value::Num(e))]).1
+        };
+        let long = at(&mut fx, "tir_U", 0.0, 9000.0);
+        at(&mut fx, "tir_U", 100.0, 200.0);
+        at(&mut fx, "tir_U", 200.0, 300.0);
+        at(&mut fx, "tir_B", 8000.0, 8500.0);
+        let late = at(&mut fx, "tir_U", 8000.0, 9500.0);
+        let after = at(&mut fx, "tir_U", 9500.0, 9600.0);
+        let f = TierOverlap.check(&fx.p, &[late.clone()]).unwrap();
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].message.contains(&long.target));
+        assert_eq!(TierOverlap.check(&fx.p, &[long]).unwrap().len(), 3, "every short one and the late one");
+        assert!(TierOverlap.check(&fx.p, &[after]).unwrap().is_empty(), "touching is not overlapping");
     }
 
     #[test]

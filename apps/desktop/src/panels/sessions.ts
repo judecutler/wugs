@@ -66,7 +66,7 @@ export const sessionsPanel: PanelDef = {
       if (name === "date") input.type = "date";
       if (name === "method") input.setAttribute("list", "ss-methods");
       const save = () => {
-        if (input.value.trim() !== s[name]) void act("field_session_set", { session: s.id, field: name, value: input.value });
+        if (input.value.trim() !== s[name]) void act("field_session_set", { session: s.id, field: name, value: input.value, base: s[name] });
       };
       input.onchange = save;
       input.onkeydown = (e) => {
@@ -79,7 +79,7 @@ export const sessionsPanel: PanelDef = {
       const notes = h("textarea", { className: "ss-notes", rows: 4, placeholder: "What was covered, what went well, what to ask next time…", ariaLabel: "Notes" }) as HTMLTextAreaElement;
       notes.value = s.notes;
       notes.onblur = () => {
-        if (notes.value.trim() !== s.notes) void act("field_session_set", { session: s.id, field: "notes", value: notes.value });
+        if (notes.value.trim() !== s.notes) void act("field_session_set", { session: s.id, field: "notes", value: notes.value, base: s.notes });
       };
       const people = h(
         "div",

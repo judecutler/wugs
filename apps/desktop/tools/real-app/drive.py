@@ -28,7 +28,7 @@ HANDS = """
 const api = await import('/src/api.ts');
 const store = await import('/src/store.ts');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, what) => { for (let i = 0; i < 200; i++) { const v = f(); if (v) return v; await wait(100); } throw new Error('waited in vain for ' + what); };
+const until = async (f, what) => { window.__waiting = what; for (let i = 0; i < 200; i++) { const v = f(); if (v) return v; await wait(100); } throw new Error('waited in vain for ' + what); };
 const show = async (id) => { const { SHOW_PANEL } = await import('/src/panels/panel.ts'); window.dispatchEvent(new CustomEvent(SHOW_PANEL, { detail: id })); return until(() => { const e = document.querySelector('.panel-' + id); return e && e.offsetParent ? e : null; }, 'the panel ' + id); };
 const button = (root, text) => [...root.querySelectorAll('button')].find((b) => b.offsetParent && !b.disabled && b.textContent.trim().startsWith(text));
 const press = async (root, text) => { const b = await until(() => button(root, text), 'the button ' + text); b.click(); return b; };
@@ -37,8 +37,10 @@ const type = (e, v) => { e.focus(); e.value = v; e.dispatchEvent(new Event('inpu
 
 
 class App:
-    def __init__(self, scratch: Path, shots: Path):
+    def __init__(self, scratch: Path, shots: Path, second=False):
+        """`second`: another computer beside the first app, with folders of its own (Linux only)."""
         self.shots = shots
+        self.port, native_port = (PORT + 10, NATIVE + 10) if second else (PORT, NATIVE)
         shots.mkdir(parents=True, exist_ok=True)
         if not APP.is_file():
             sys.exit(f"{APP} is missing: run `cargo build` in apps/desktop/src-tauri first")
@@ -59,20 +61,22 @@ class App:
             home.mkdir(parents=True)
             # No screen and no graphics card needed.
             env.update(DISPLAY=":77", WEBKIT_DISABLE_DMABUF_RENDERER="1", LIBGL_ALWAYS_SOFTWARE="1", NO_AT_BRIDGE="1")
-            self.start(["Xvfb", ":77", "-screen", "0", "1440x900x24"], env)
+            if not second:
+                self.start(["Xvfb", ":77", "-screen", "0", "1440x900x24"], env)
             native = shutil.which("WebKitWebDriver")
         if native is None:
             sys.exit("the platform's WebDriver is missing (webkit2gtk-driver on Debian and Ubuntu)")
-        self.log = open(shots / "app.log", "w", encoding="utf-8")
+        self.log = open(shots / ("second.log" if second else "app.log"), "w", encoding="utf-8")
         npm = shutil.which("npm")
-        self.start([npm, "run", "dev"], env)
+        if not second:
+            self.start([npm, "run", "dev"], env)
         self.wait_for("http://localhost:1420")
         driver = os.environ.get("TAURI_DRIVER") or shutil.which("tauri-driver")
         if driver is None:
             sys.exit("tauri-driver is missing: cargo install tauri-driver --locked")
         bus = [] if WINDOWS or shutil.which("dbus-run-session") is None else ["dbus-run-session", "--"]
-        self.start([*bus, driver, "--port", str(PORT), "--native-port", str(NATIVE), "--native-driver", native], env, self.log)
-        self.wait_for(f"http://127.0.0.1:{PORT}/status")
+        self.start([*bus, driver, "--port", str(self.port), "--native-port", str(native_port), "--native-driver", native], env, self.log)
+        self.wait_for(f"http://127.0.0.1:{self.port}/status")
         made = self.call("POST", "/session", {"capabilities": {"alwaysMatch": {"tauri:options": {"application": str(APP)}}}})
         self.session = made["sessionId"]
         self.call("POST", f"/session/{self.session}/timeouts", {"script": 180_000})
@@ -106,7 +110,7 @@ class App:
         sys.exit(f"{url} never answered")
 
     def call(self, method, path, body=None):
-        q = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", method=method, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        q = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"})
         # No proxy, whatever the environment says.
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
@@ -117,7 +121,13 @@ class App:
     def run(self, body, *args):
         """The body of an async function run in the app's page: what it returns, or its error raised here."""
         script = "const done = arguments[arguments.length - 1]; const args = [...arguments].slice(0, -1); (async () => {" + HANDS + body + "})().then((v) => done({ ok: v ?? null }), (e) => done({ err: String(e?.message ?? e) }));"
-        r = self.call("POST", f"/session/{self.session}/execute/async", {"script": script, "args": list(args)})
+        try:
+            r = self.call("POST", f"/session/{self.session}/execute/async", {"script": script, "args": list(args)})
+        except RuntimeError as e:
+            if "script timeout" not in str(e):
+                raise
+            last = self.call("POST", f"/session/{self.session}/execute/sync", {"script": "return [window.__waiting ?? '', document.visibilityState, document.hasFocus()];", "args": []})
+            raise RuntimeError(f"the page never finished; its last wait was for {last[0]!r} (page {last[1]}, focus {last[2]}): {body[:200]}") from None
         if "err" in r:
             raise RuntimeError(r["err"])
         return r["ok"]

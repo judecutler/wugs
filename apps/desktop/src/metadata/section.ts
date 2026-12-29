@@ -13,6 +13,8 @@ let shown: { text: string; view: MetaView } | null = null;
 let loading: string | null = null;
 // Typed but not saved, by `<text>|<key>`, so a redraw while typing keeps it.
 const drafts = new Map<string, string>();
+/** What a drafted field said when its typing began. */
+const bases = new Map<string, string>();
 let newKey = "";
 let newValue = "";
 let redraw: () => void = () => {};
@@ -30,11 +32,11 @@ async function load(text: string, force = false) {
   redraw();
 }
 
-async function save(text: string, key: string, value: string) {
+async function save(text: string, key: string, value: string, base?: string) {
   const now = shown?.text === text ? shown.view.fields.find((f) => f.key === key)?.value ?? "" : null;
   if (now !== null && now === value.trim()) return;
   try {
-    const view = await setTextMetadata({ textId: text, key, value });
+    const view = await setTextMetadata({ textId: text, key, value, base });
     if (shown?.text === text) shown = { text, view };
     detailsChanged();
   } catch (e) {
@@ -56,10 +58,13 @@ function valueField(text: string, key: string, value: string): HTMLInputElement 
   const input = h("input", { value: drafts.get(id) ?? value, spellcheck: false, className: "meta-value" });
   input.setAttribute("aria-label", label(key));
   input.dataset.key = key;
-  input.oninput = () => drafts.set(id, input.value);
+  input.oninput = () => {
+    if (!drafts.has(id)) bases.set(id, value);
+    drafts.set(id, input.value);
+  };
   const commit = () => {
     drafts.delete(id);
-    void save(text, key, input.value);
+    void save(text, key, input.value, bases.get(id) ?? value);
   };
   input.onchange = commit;
   input.onkeydown = (ev: KeyboardEvent) => {

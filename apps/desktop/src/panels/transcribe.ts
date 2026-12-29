@@ -312,8 +312,8 @@ export const transcribePanel: PanelDef = {
       let c = controllers.get(id);
       if (c === undefined) {
         c = createFieldController({
-          edit: async (segmentId, content) => {
-            const result = await editSegmentContent({ textId: id, segmentId, content });
+          edit: async (segmentId, content, base) => {
+            const result = await editSegmentContent({ textId: id, segmentId, content, base });
             if (result.findings.length > 0) showToast({ tone: "warn", lines: result.findings });
             return result;
           },

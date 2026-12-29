@@ -358,3 +358,95 @@ fn a_tiers_language_goes_in_and_out() {
     assert_eq!(canon(&out), canon(&eaf), "and the rest is as before");
     fs::remove_dir_all(root).ok();
 }
+
+/// A text made in wugs goes to ELAN, is fixed there and comes back.
+#[test]
+fn an_export_fixed_in_elan_comes_back_into_its_own_text() {
+    let (root, mut p) = temp_project();
+    let mut t = p.intent("create-tier");
+    // The app's own utterance tier carries a key of wugs's as its origin.
+    let utt = t.create("tier", "tir", SCOPE_CONFIG, vec![("name", Value::str("utterance")), ("kind", Value::str("time-aligned")), ("origin", Value::str("wugs:utterance"))]);
+    let free = t.create("tier", "tir", SCOPE_CONFIG, vec![("name", Value::str("free")), ("kind", Value::str("symbolic-association")), ("parent", Value::str(&utt))]);
+    t.commit().unwrap();
+    let txt = p.create_text("Mine").unwrap();
+    let a = p.add_segment(&txt, &utt, 0, Some(0.0), Some(1500.0), "köpekler geldi").unwrap().0;
+    let b = p.add_segment(&txt, &utt, 1, Some(1500.0), Some(2500.0), "Ali geldi").unwrap().0;
+    let c = p.add_segment(&txt, &utt, 2, Some(2600.0), Some(3000.0), "evet").unwrap().0;
+    let tr = p.add_translation(&txt, &free, &a, 3, "the dogs came").unwrap().0;
+
+    let out = export_eaf(&p, &txt).unwrap();
+    assert!(out.contains("TIER_ID=\"utterance\"") && !out.contains("wugs:utterance"), "{out}");
+    let before = entity_counts(&p);
+    let r = import_eaf(&mut p, &out, "T").unwrap();
+    assert_eq!((r.text.as_str(), r.tiers_created, r.segments_created, r.segments_updated, r.segments_skipped), (txt.as_str(), 0, 0, 0, 4));
+    assert_eq!(entity_counts(&p), before, "an unchanged file writes nothing");
+
+    // In ELAN: a boundary moved, a translation reworded, one annotation deleted, one added.
+    let edited = out
+        .replace("TIME_VALUE=\"2500\"", "TIME_VALUE=\"2450\"")
+        .replace(">the dogs came<", ">the dogs arrived<")
+        .replace(">evet<", ">evet!<");
+    let added = edited.replacen("</TIME_ORDER>", "<TIME_SLOT TIME_SLOT_ID=\"ts90\" TIME_VALUE=\"3100\"/><TIME_SLOT TIME_SLOT_ID=\"ts91\" TIME_VALUE=\"3300\"/></TIME_ORDER>", 1);
+    let at = added.find("TIER_ID=\"utterance\"").and_then(|i| added[i..].find("</TIER>").map(|j| i + j)).unwrap();
+    let added = format!("{}<ANNOTATION><ALIGNABLE_ANNOTATION ANNOTATION_ID=\"a90\" TIME_SLOT_REF1=\"ts90\" TIME_SLOT_REF2=\"ts91\"><ANNOTATION_VALUE>hayır</ANNOTATION_VALUE></ALIGNABLE_ANNOTATION></ANNOTATION>{}", &added[..at], &added[at..]);
+    // Meanwhile here: the third one was changed too.
+    p.edit_content(&txt, &c, "evet, evet").unwrap();
+    let r = import_eaf(&mut p, &added, "T").unwrap();
+    assert_eq!((r.segments_updated, r.segments_created, r.tiers_created, r.segments_differ.clone()), (2, 1, 0, vec!["evet, evet".to_string()]));
+    let say = |p: &Project, s: &str| (p.proj.field_num(s, "end").unwrap(), p.proj.field_str(s, "content").unwrap().unwrap());
+    assert_eq!((say(&p, &a), say(&p, &b), say(&p, &tr), say(&p, &c)), ((Some(1500.0), "köpekler geldi".into()), (Some(2450.0), "Ali geldi".into()), (None, "the dogs arrived".into()), (Some(3000.0), "evet, evet".into())));
+    let r = import_eaf(&mut p, &added, "T").unwrap();
+    assert_eq!((r.segments_updated, r.segments_created), (0, 0), "the same file again changes nothing");
+
+    // The same file, worked on further in ELAN, comes back again and again.
+    let more = added.replace("TIME_VALUE=\"2450\"", "TIME_VALUE=\"2400\"").replace(">hayır<", ">hayır hayır<");
+    let r = import_eaf(&mut p, &more, "T").unwrap();
+    assert_eq!((r.segments_updated, r.segments_created, r.segments_missing), (2, 0, 0));
+    assert_eq!(say(&p, &b).0, Some(2400.0));
+
+    // One gone from the file stays here and is counted.
+    let i = more.find(">evet!<").and_then(|k| more[..k].rfind("<ANNOTATION>")).unwrap();
+    let j = more[i..].find("</ANNOTATION>").unwrap() + i + "</ANNOTATION>".len();
+    let fewer = format!("{}{}", &more[..i], &more[j..]);
+    let r = import_eaf(&mut p, &fewer, "T").unwrap();
+    assert_eq!((r.segments_missing, r.segments_updated), (1, 0));
+    assert!(!p.proj.is_tombstoned(&c).unwrap());
+
+    // The log alone says the same.
+    drop(p);
+    fs::remove_dir_all(root.join("cache")).unwrap();
+    let p = Project::open(&root, "prs_Tester").unwrap();
+    assert_eq!((say(&p, &b), say(&p, &tr).1), ((Some(2400.0), "Ali geldi".into()), "the dogs arrived".into()));
+    fs::remove_dir_all(root).ok();
+}
+
+/// Exports made before they named their segments, and ones whose properties a tool dropped.
+#[test]
+fn an_older_export_is_matched_by_time_and_a_deleted_text_takes_nothing_back() {
+    let (root, mut p) = temp_project();
+    let mut t = p.intent("create-tier");
+    let utt = t.create("tier", "tir", SCOPE_CONFIG, vec![("name", Value::str("utterance")), ("kind", Value::str("time-aligned")), ("origin", Value::str("wugs:utterance"))]);
+    let free = t.create("tier", "tir", SCOPE_CONFIG, vec![("name", Value::str("free")), ("kind", Value::str("symbolic-association")), ("parent", Value::str(&utt))]);
+    t.commit().unwrap();
+    let txt = p.create_text("Mine").unwrap();
+    let a = p.add_segment(&txt, &utt, 0, Some(0.0), Some(1500.0), "bir").unwrap().0;
+    p.add_segment(&txt, &utt, 1, Some(1500.0), Some(2500.0), "iki").unwrap();
+    p.add_translation(&txt, &free, &a, 3, "one").unwrap();
+    let out = export_eaf(&p, &txt).unwrap();
+    let i = out.find("<PROPERTY NAME=\"wugs.segments\">").unwrap();
+    let j = out[i..].find("</PROPERTY>").unwrap() + i + "</PROPERTY>".len();
+    let old = format!("{}{}", &out[..i], &out[j..]).replace("TIER_ID=\"utterance\"", "TIER_ID=\"wugs:utterance\"").replace("PARENT_REF=\"utterance\"", "PARENT_REF=\"wugs:utterance\"");
+    let before = entity_counts(&p);
+    // One reworded: there is no telling which side changed, so ours stays.
+    let r = import_eaf(&mut p, &old.replace(">iki<", ">İki<"), "T").unwrap();
+    assert_eq!((r.tiers_created, r.segments_created, r.segments_updated, r.segments_differ), (0, 0, 0, vec!["iki".to_string()]));
+    assert_eq!(entity_counts(&p), before);
+
+    p.delete_texts(&[txt.clone()]).unwrap();
+    let r = import_eaf(&mut p, &out, "T").unwrap();
+    assert!(r.text_created && r.text != txt);
+    assert_eq!(r.segments_created, 3);
+    let again = import_eaf(&mut p, &out, "T").unwrap();
+    assert_eq!((again.text == r.text, again.segments_created), (true, 0));
+    fs::remove_dir_all(root).ok();
+}

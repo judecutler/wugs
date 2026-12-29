@@ -49,6 +49,12 @@ pub struct ImportReport {
     pub tiers_skipped: usize,
     pub segments_created: usize,
     pub segments_skipped: usize,
+    /// Changed in the file and not here since it was exported: brought up to date.
+    pub segments_updated: usize,
+    /// Changed in both: kept as they are here. The first few, as they read here.
+    pub segments_differ: Vec<String>,
+    /// Segments the file left with that are no longer in it; they stay.
+    pub segments_missing: usize,
     /// Words, morphs and glosses tiers a wugs export wrote from its own
     /// glossing: read as already here, so they make no tiers or segments.
     pub analysis_tiers_skipped: usize,
@@ -58,6 +64,10 @@ pub struct ImportReport {
 
 struct EafDoc {
     key: String,
+    /// The file is a wugs export: `key` is the text's id where it was made.
+    exported: bool,
+    /// Annotation id to segment id and exported state (`PROP_SEGMENTS`).
+    which: HashMap<String, (String, String)>,
     title: Option<String>,
     tiers: Vec<TierIn>,
     analysis_tiers: usize,
@@ -87,9 +97,11 @@ enum Shape {
     Ref { parent: String },
 }
 
-/// Import one EAF document as a new text. Re-importing a file already in the
-/// project (same file, or an export of a text in this project) creates nothing:
-/// existing tiers and segments are matched by origin and skipped, not updated.
+/// Import one EAF document as a new text. The same file again creates
+/// nothing. An export of a text in this project comes back into that text:
+/// what changed in the file since it left, and not here, is brought up to
+/// date; what changed in both stays as it is here and is reported; new
+/// annotations are added; nothing is deleted.
 pub fn import_eaf(
     project: &mut Project,
     eaf: &str,
@@ -123,6 +135,28 @@ pub fn import_eaf(
 
     let mut tier_ids = origin_map(project, "x.elan.text", &text, "tier")?;
     let mut seg_ids = origin_map(project, "text", &text, "segment")?;
+    let returning = doc.exported && !report.text_created;
+    if returning {
+        // What the file says about itself wins over an id another file may share.
+        for (ann, (seg, _)) in &doc.which {
+            if project.proj.field_str(seg, "text")?.as_deref() == Some(&text) {
+                seg_ids.insert(ann.clone(), seg.clone());
+            }
+        }
+        match_unnamed(project, &text, &doc, &mut seg_ids)?;
+        for tier in &doc.tiers {
+            // A tier is the one its annotations are on, whatever it is called now.
+            let mut on: HashMap<String, usize> = HashMap::new();
+            for a in &tier.anns {
+                if let Some(t) = seg_ids.get(&a.id).map(|s| project.proj.field_str(s, "tier")).transpose()?.flatten() {
+                    *on.entry(t).or_default() += 1;
+                }
+            }
+            if let Some((t, _)) = on.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0))) {
+                tier_ids.insert(tier.id.clone(), t);
+            }
+        }
+    }
 
     // Tiers live in SCOPE_CONFIG and segments in the text's scope. Each txn
     // stays in one scope, or scope-filtered sync would deliver half of it.
@@ -171,6 +205,25 @@ pub fn import_eaf(
             }
         };
 
+        if returning {
+            let mut changes = Vec::new();
+            for ann in &tier.anns {
+                if let Some(seg) = seg_ids.get(&ann.id) {
+                    changes.extend(changed(project, seg, ann, doc.which.get(&ann.id).map(|w| w.1.as_str()), &mut report)?);
+                }
+            }
+            for some in changes.chunks(CHUNK_OPS / 4) {
+                let mut t = project.intent("elan-return").resolving();
+                for c in some {
+                    c.write(&mut t, &text)?;
+                }
+                let res = t.commit()?;
+                report.commits += 1;
+                report.findings += res.findings.len();
+            }
+            report.segments_updated += changes.len();
+        }
+
         let mut txn = project.intent("import-elan");
         let mut pending = 0;
         for (i, ann) in tier.anns.iter().enumerate() {
@@ -185,6 +238,10 @@ pub fn import_eaf(
                 ("content", Value::str(&ann.content)),
                 (F_ORIGIN, Value::str(&ann.id)),
             ];
+            let made = state(ann.start(), ann.end(), &ann.content);
+            if returning {
+                fields.push((F_RETURNED, Value::str(&made)));
+            }
             match &ann.shape {
                 Shape::Aligned { start, end } => {
                     if let Some(s) = start {
@@ -220,12 +277,125 @@ pub fn import_eaf(
         report.commits += 1;
         report.findings += res.findings.len();
     }
+    if returning {
+        let here: HashSet<&str> = doc.tiers.iter().flat_map(|t| &t.anns).map(|a| a.id.as_str()).collect();
+        for (ann, (seg, _)) in &doc.which {
+            if !here.contains(ann.as_str()) && !project.proj.is_tombstoned(seg)? && project.proj.field_str(seg, "text")?.as_deref() == Some(&text) {
+                report.segments_missing += 1;
+            }
+        }
+    }
     Ok(report)
+}
+
+impl AnnIn {
+    fn start(&self) -> Option<f64> {
+        if let Shape::Aligned { start, .. } = self.shape { start } else { None }
+    }
+    fn end(&self) -> Option<f64> {
+        if let Shape::Aligned { end, .. } = self.shape { end } else { None }
+    }
+}
+
+/// What a returned file changes about one segment.
+struct Change {
+    seg: String,
+    start: Option<f64>,
+    end: Option<f64>,
+    content: Option<String>,
+    now: String,
+}
+
+impl Change {
+    fn write(&self, t: &mut wugs_core::Txn<'_>, text: &str) -> Result<(), String> {
+        if let Some(s) = self.start {
+            t.set("segment", &self.seg, text, "start", Value::Num(s))?;
+        }
+        if let Some(e) = self.end {
+            t.set("segment", &self.seg, text, "end", Value::Num(e))?;
+        }
+        if let Some(c) = &self.content {
+            t.text_edit("segment", &self.seg, text, "content", c)?;
+        }
+        t.set("segment", &self.seg, text, F_RETURNED, Value::str(&self.now))
+    }
+}
+
+/// How the file changed this segment since it left (`left`, its state then),
+/// when nobody changed it here; a segment changed in both is only reported.
+fn changed(project: &Project, seg: &str, ann: &AnnIn, left: Option<&str>, report: &mut ImportReport) -> Result<Option<Change>, String> {
+    let p = &project.proj;
+    if p.is_tombstoned(seg)? {
+        return Ok(None);
+    }
+    let content = p.nfc(&ann.content);
+    let (start, end, mine) = (p.field_num(seg, "start")?, p.field_num(seg, "end")?, p.field_str(seg, "content")?.unwrap_or_default());
+    // An annotation tied to another has no times in the file, whatever its segment
+    // keeps, and a boundary ELAN leaves open says nothing about ours.
+    let (new_start, new_end) = (ann.start().or(start), ann.end().or(end));
+    let (now, then) = (state(start, end, &mine), state(new_start, new_end, &content));
+    if now == then || left == Some(then.as_str()) {
+        return Ok(None);
+    }
+    if left != Some(now.as_str()) && p.field_str(seg, F_RETURNED)?.as_deref() != Some(now.as_str()) {
+        report.segments_differ.push(mine);
+        return Ok(None);
+    }
+    let moved = |a: Option<f64>, b: Option<f64>| b.filter(|_| a.map(f64::round) != b.map(f64::round));
+    Ok(Some(Change { seg: seg.to_string(), start: moved(start, new_start), end: moved(end, new_end), content: (mine.trim() != content.trim()).then_some(content), now: then }))
+}
+
+/// A file from before exports named their segments, or one whose properties
+/// a tool dropped: annotations are matched to segments with the same times on
+/// the tier of the same name, or the same text under the same parent.
+fn match_unnamed(project: &Project, text: &str, doc: &EafDoc, seg_ids: &mut HashMap<String, String>) -> Result<(), String> {
+    let p = &project.proj;
+    if doc.tiers.iter().flat_map(|t| &t.anns).all(|a| seg_ids.contains_key(&a.id)) {
+        return Ok(());
+    }
+    let mut taken: HashSet<String> = seg_ids.values().cloned().collect();
+    let mut tiers: HashMap<String, Vec<String>> = HashMap::new();
+    let mut timed: HashMap<(String, String, String), Vec<String>> = HashMap::new();
+    let mut under: HashMap<(String, String, String), Vec<String>> = HashMap::new();
+    let ms = |t: Option<f64>| t.map(|t| format!("{}", t.round())).unwrap_or_default();
+    for seg in p.ordered_children("text", text, "segment")? {
+        if taken.contains(&seg) {
+            continue;
+        }
+        let tier = p.field_str(&seg, "tier")?.unwrap_or_default();
+        if !tiers.contains_key(&tier) {
+            tiers.insert(tier.clone(), [p.field_str(&tier, "name")?, p.field_str(&tier, F_ORIGIN)?].into_iter().flatten().collect());
+        }
+        for name in &tiers[&tier] {
+            match p.field_str(&seg, "parent")?.filter(|x| !x.is_empty()) {
+                Some(parent) => under.entry((name.clone(), parent, p.field_str(&seg, "content")?.unwrap_or_default().trim().to_string())).or_default().push(seg.clone()),
+                None => timed.entry((name.clone(), ms(p.field_num(&seg, "start")?), ms(p.field_num(&seg, "end")?))).or_default().push(seg.clone()),
+            }
+        }
+    }
+    for tier in &doc.tiers {
+        for a in &tier.anns {
+            if seg_ids.contains_key(&a.id) || doc.which.contains_key(&a.id) {
+                continue;
+            }
+            let found = match &a.shape {
+                Shape::Aligned { start: Some(s), end: Some(e) } => timed.get(&(tier.id.clone(), ms(Some(*s)), ms(Some(*e)))),
+                Shape::Aligned { .. } => None,
+                Shape::Ref { parent } => seg_ids.get(parent).and_then(|x| under.get(&(tier.id.clone(), x.clone(), p.nfc(&a.content).trim().to_string()))),
+            };
+            if let Some(seg) = found.and_then(|l| l.iter().find(|s| !taken.contains(*s))).cloned() {
+                taken.insert(seg.clone());
+                seg_ids.insert(a.id.clone(), seg);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn find_text(project: &Project, key: &str) -> Result<Option<String>, String> {
     let db = &project.proj.db;
-    if project.proj.entity_kind(key)?.as_deref() == Some("text") {
+    // A deleted text takes nothing back: its file makes a new one.
+    if project.proj.entity_kind(key)?.as_deref() == Some("text") && !project.proj.is_tombstoned(key)? {
         return Ok(Some(key.to_string()));
     }
     let mut s = db.prepare(
@@ -252,11 +422,6 @@ fn origin_map(
     Ok(out)
 }
 
-fn fnv1a(s: &str) -> u64 {
-    s.bytes()
-        .fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
-}
-
 fn parse_eaf(input: &str) -> Result<EafDoc, ImportError> {
     let root = xml::parse(input)?;
     if root.name != "ANNOTATION_DOCUMENT" {
@@ -268,7 +433,16 @@ fn parse_eaf(input: &str) -> Result<EafDoc, ImportError> {
             .find(|p| p.attr("NAME") == Some(name))
             .map(|p| p.text.clone())
     };
-    let key = prop(PROP_TEXT).unwrap_or_else(|| format!("eaf-fnv:{:016x}", fnv1a(input)));
+    let exported = prop(PROP_TEXT);
+    let which = prop(PROP_SEGMENTS)
+        .unwrap_or_default()
+        .split(';')
+        .filter_map(|e| {
+            let mut w = e.split_whitespace();
+            Some((w.next()?.to_string(), (w.next()?.to_string(), w.next()?.to_string())))
+        })
+        .collect();
+    let key = exported.clone().unwrap_or_else(|| format!("eaf-fnv:{:016x}", fnv1a(input)));
 
     let mut slots: HashMap<&str, Option<f64>> = HashMap::new();
     if let Some(order) = root.child("TIME_ORDER") {
@@ -383,6 +557,8 @@ fn parse_eaf(input: &str) -> Result<EafDoc, ImportError> {
 
     Ok(EafDoc {
         key,
+        exported: exported.is_some(),
+        which,
         title: prop(PROP_TITLE),
         tiers: parents_first(tiers)?,
         analysis_tiers,

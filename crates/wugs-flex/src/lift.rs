@@ -55,7 +55,14 @@ const F_KEPT: &str = "x.lift.kept";
 #[derive(Debug, Default)]
 pub struct ImportReport {
     pub entries_created: usize,
+    /// Entries already here (matched by guid, else by headword and gloss).
     pub entries_skipped: usize,
+    /// Of those, the ones that got something they lacked: a sense, a gloss, a
+    /// category, examples and the like.
+    pub entries_filled: usize,
+    /// Of those, the headwords of the ones that say something else in the file.
+    /// They stay as they are here.
+    pub entries_differ: Vec<String>,
     pub senses_created: usize,
     pub variants_created: usize,
     pub examples_created: usize,
@@ -209,23 +216,49 @@ pub fn attach_illustration(project: &mut Project, sense: &str, href: &str, blob:
 }
 
 /// Import a whole LIFT lexicon. One txn per entry, all in the lexicon scope.
-/// Entries already in the project (matched by guid, else id) are skipped, not
-/// updated, so re-importing the same file or our own export creates nothing.
+/// An entry already in the project (matched by guid or id, else by headword and
+/// gloss) keeps everything it has and takes only what it lacks, so a lexicon
+/// worked on in FLEx comes back with its new senses, and re-importing the same
+/// file or our own export writes nothing.
 pub fn import_lift(project: &mut Project, lift: &str) -> Result<ImportReport, ImportError> {
     let mut report = ImportReport::default();
     let entries = parse_lift(lift, &mut report)?;
-    let index = origin_index(project, "lexeme")?;
+    let mut index = origin_index(project, "lexeme")?;
+    let mut by_word: std::collections::HashMap<(String, String), Vec<String>> = std::collections::HashMap::new();
+    for lex in live_of_kind(project, "lexeme")? {
+        if field_value(project, &lex, F_ORIGIN)?.is_none() {
+            index.entry(derived_guid(&lex)).or_insert(lex.clone());
+            let lemma = project.proj.field_str(&lex, "lemma")?.unwrap_or_default();
+            for sen in ordered_children(project, "lexeme", &lex, "sense")? {
+                if let Some(g) = project.proj.field_text(&sen, "gloss")? {
+                    by_word.entry((lemma.clone(), g.trim().to_string())).or_default().push(lex.clone());
+                }
+            }
+        }
+    }
     let domains = domain_codes(project)?;
     // Relations wait until every entry is in, since they point at each other.
     let mut pending: Vec<(String, Value)> = Vec::new();
 
     for e in entries {
-        if resolve_origin(project, &index, "lexeme", &e.origin)?.is_some() {
+        let lemma = e.lexical_unit.first().map(|(_, t)| t.clone()).unwrap_or_default();
+        let mut here = resolve_origin(project, &index, "lexeme", &e.origin)?;
+        if here.is_none() {
+            // An entry sent out before exports carried a guid comes back under a new one.
+            let word = project.proj.nfc(&lemma);
+            let mut like: Vec<&String> = e.senses.iter().filter_map(|s| s.gloss.first()).filter_map(|(_, g)| by_word.get(&(word.clone(), project.proj.nfc(g.trim())))).flatten().collect();
+            like.sort();
+            like.dedup();
+            if let [only] = like[..] {
+                here = Some(only.clone());
+            }
+        }
+        if let Some(lex) = here {
             report.entries_skipped += 1;
+            fill_entry(project, &lex, &e, &domains, &mut pending, &mut report)?;
             continue;
         }
         let mut t = project.intent("import-lift");
-        let lemma = e.lexical_unit.first().map(|(_, t)| t.clone()).unwrap_or_default();
         let mut fields = vec![
             ("lemma", Value::str(&lemma)),
             (F_ORIGIN, Value::str(&e.origin)),
@@ -239,6 +272,7 @@ pub fn import_lift(project: &mut Project, lift: &str) -> Result<ImportReport, Im
         if let Some(o) = e.order {
             fields.push(("homograph", Value::Num(o)));
         }
+        push_opt(&mut fields, "pos-of-speech", &category(&e));
         push_opt(&mut fields, F_ID, &e.id);
         push_opt(&mut fields, F_GUID, &e.guid);
         push_notes(&mut fields, &e.notes, &mut report);
@@ -255,120 +289,11 @@ pub fn import_lift(project: &mut Project, lift: &str) -> Result<ImportReport, Im
         let lex = t.create("lexeme", "lex", SCOPE_LEXICON, fields);
         pending.extend(e.relations.iter().map(|r| (lex.clone(), r.clone())));
 
-        for (i, s) in e.senses.iter().enumerate() {
-            let mut fields = vec![
-                ("lexeme", Value::str(&lex)),
-                ("pos", Value::str(&pos_seq(i))),
-                (F_ORIGIN, Value::str(&s.origin)),
-                (F_GLOSS, multi_value(&s.gloss)),
-                (F_ATTRS, s.attrs.clone()),
-            ];
-            if let Some((_, g)) = s.gloss.first() {
-                fields.push(("gloss", Value::str(g)));
-            }
-            if let Some((_, d)) = s.definition.first() {
-                fields.push(("definition", Value::str(d)));
-                fields.push((F_DEFINITION, multi_value(&s.definition)));
-            }
-            push_opt(&mut fields, F_GRAMMATICAL_INFO, &s.grammatical_info);
-            push_opt(&mut fields, F_ID, &s.id);
-            push_opt(&mut fields, F_GUID, &s.guid);
-            if !s.illustrations.is_empty() {
-                fields.push((F_ILLUSTRATIONS, Value::Arr(s.illustrations.clone())));
-            }
-            push_notes(&mut fields, &s.notes, &mut report);
-            // A semantic-domain trait naming a domain the project has becomes a link.
-            let mut linked: Vec<String> = Vec::new();
-            let mut kept = Vec::new();
-            for tr in &s.traits {
-                let domain = (tr.get_str("name") == Some(DOMAIN_TRAIT)).then(|| tr.get_str("value").and_then(domain_code)).flatten();
-                match domain {
-                    Some(code) => match domains.get(code) {
-                        Some(dom) => {
-                            if !linked.contains(dom) {
-                                linked.push(dom.clone());
-                            }
-                        }
-                        None => {
-                            report.domains_unmatched += 1;
-                            kept.push(tr.clone());
-                        }
-                    },
-                    None => kept.push(tr.clone()),
-                }
-            }
-            if !kept.is_empty() {
-                fields.push((F_TRAITS, Value::Arr(kept)));
-            }
-            if !s.kept.is_empty() {
-                fields.push((F_KEPT, kept_value(&s.kept)));
-            }
-            let sen = t.create("sense", "sen", SCOPE_LEXICON, fields);
-            for dom in &linked {
-                t.create("sense-domain", "sdm", SCOPE_LEXICON, vec![("sense", Value::str(&sen)), ("domain", Value::str(dom))]);
-                report.domains_linked += 1;
-            }
-            for ill in &s.illustrations {
-                if let Some(href) = ill.get("attrs").and_then(|a| a.get_str("href")) {
-                    report.illustrations.push((sen.clone(), href.to_string()));
-                }
-            }
-            report.senses_created += 1;
-            pending.extend(s.relations.iter().map(|r| (sen.clone(), r.clone())));
-            for (j, x) in s.examples.iter().enumerate() {
-                let mut fields = vec![
-                    ("sense", Value::str(&sen)),
-                    ("pos", Value::str(&pos_seq(j))),
-                    ("sentence", Value::str(x.forms.first().map(|(_, t)| t.as_str()).unwrap_or(""))),
-                    (F_FORMS, multi_value(&x.forms)),
-                    (F_TRANSLATIONS, translations_value(&x.translations)),
-                    (F_ATTRS, x.attrs.clone()),
-                ];
-                if let Some((_, tr)) = x.translations.first().and_then(|(_, f)| f.first()) {
-                    fields.push(("translation", Value::str(tr)));
-                }
-                if let Some(src) = x.attrs.get_str("source") {
-                    fields.push(("reference", Value::str(src)));
-                }
-                if !x.kept.is_empty() {
-                    fields.push((F_KEPT, kept_value(&x.kept)));
-                }
-                t.create("example", "exm", SCOPE_LEXICON, fields);
-                report.examples_created += 1;
-            }
+        for (i, x) in e.senses.iter().enumerate() {
+            create_sense(&mut t, &lex, i, x, &domains, &mut pending, &mut report);
         }
-        for (i, (attrs, forms, media)) in e.pronunciations.iter().enumerate() {
-            let mut fields = vec![
-                ("lexeme", Value::str(&lex)),
-                ("pos", Value::str(&pos_seq(i))),
-                (F_FORMS, multi_value(forms)),
-                (F_ATTRS, attrs.clone()),
-            ];
-            if let Some((_, f)) = forms.first().filter(|(_, f)| !f.is_empty()) {
-                fields.push(("form", Value::str(f)));
-            }
-            if !media.is_empty() {
-                fields.push((F_MEDIA, Value::Arr(media.clone())));
-            }
-            t.create("pronunciation", "prn", SCOPE_LEXICON, fields);
-            report.pronunciations_created += 1;
-        }
-        for (i, (v, attrs)) in e.variants.iter().enumerate() {
-            t.create(
-                "form",
-                "frm",
-                SCOPE_LEXICON,
-                vec![
-                    ("lexeme", Value::str(&lex)),
-                    ("kind", Value::str("variant")),
-                    ("form", Value::str(v.first().map(|(_, t)| t.as_str()).unwrap_or(""))),
-                    ("pos", Value::str(&pos_seq(i))),
-                    (F_FORMS, multi_value(v)),
-                    (F_ATTRS, attrs.clone()),
-                ],
-            );
-            report.variants_created += 1;
-        }
+        create_pronunciations(&mut t, &lex, &e, &mut report);
+        create_variants(&mut t, &lex, &e, &mut report);
         let res = t.commit()?;
         report.entries_created += 1;
         report.commits += 1;
@@ -413,6 +338,251 @@ pub fn import_lift(project: &mut Project, lift: &str) -> Result<ImportReport, Im
         }
     }
     Ok(report)
+}
+
+/// The category an entry's first sense with one gives it; wugs keeps one an entry.
+fn category(e: &Entry) -> Option<String> {
+    e.senses.iter().find_map(|s| s.grammatical_info.clone().filter(|g| !g.trim().is_empty()))
+}
+
+type Domains = std::collections::HashMap<String, String>;
+
+fn create_sense(t: &mut wugs_core::Txn<'_>, lex: &str, i: usize, s: &Sense, domains: &Domains, pending: &mut Vec<(String, Value)>, report: &mut ImportReport) {
+    let mut fields = vec![
+        ("lexeme", Value::str(lex)),
+        ("pos", Value::str(&pos_seq(i))),
+        (F_ORIGIN, Value::str(&s.origin)),
+        (F_GLOSS, multi_value(&s.gloss)),
+        (F_ATTRS, s.attrs.clone()),
+    ];
+    if let Some((_, g)) = s.gloss.first() {
+        fields.push(("gloss", Value::str(g)));
+    }
+    let others: Vec<String> = s.gloss.iter().skip(1).filter(|(l, _)| !l.is_empty()).map(|(l, _)| format!("gloss:{l}")).collect();
+    for (field, (_, g)) in others.iter().zip(s.gloss.iter().skip(1).filter(|(l, _)| !l.is_empty())) {
+        fields.push((field.as_str(), Value::str(g)));
+    }
+    if let Some((_, d)) = s.definition.first() {
+        fields.push(("definition", Value::str(d)));
+        fields.push((F_DEFINITION, multi_value(&s.definition)));
+    }
+    push_opt(&mut fields, F_GRAMMATICAL_INFO, &s.grammatical_info);
+    push_opt(&mut fields, F_ID, &s.id);
+    push_opt(&mut fields, F_GUID, &s.guid);
+    if !s.illustrations.is_empty() {
+        fields.push((F_ILLUSTRATIONS, Value::Arr(s.illustrations.clone())));
+    }
+    push_notes(&mut fields, &s.notes, report);
+    // A semantic-domain trait naming a domain the project has becomes a link.
+    let mut linked: Vec<String> = Vec::new();
+    let mut kept = Vec::new();
+    for tr in &s.traits {
+        let domain = (tr.get_str("name") == Some(DOMAIN_TRAIT)).then(|| tr.get_str("value").and_then(domain_code)).flatten();
+        match domain {
+            Some(code) => match domains.get(code) {
+                Some(dom) => {
+                    if !linked.contains(dom) {
+                        linked.push(dom.clone());
+                    }
+                }
+                None => {
+                    report.domains_unmatched += 1;
+                    kept.push(tr.clone());
+                }
+            },
+            None => kept.push(tr.clone()),
+        }
+    }
+    if !kept.is_empty() {
+        fields.push((F_TRAITS, Value::Arr(kept)));
+    }
+    if !s.kept.is_empty() {
+        fields.push((F_KEPT, kept_value(&s.kept)));
+    }
+    let sen = t.create("sense", "sen", SCOPE_LEXICON, fields);
+    for dom in &linked {
+        t.create("sense-domain", "sdm", SCOPE_LEXICON, vec![("sense", Value::str(&sen)), ("domain", Value::str(dom))]);
+        report.domains_linked += 1;
+    }
+    for ill in &s.illustrations {
+        if let Some(href) = ill.get("attrs").and_then(|a| a.get_str("href")) {
+            report.illustrations.push((sen.clone(), href.to_string()));
+        }
+    }
+    report.senses_created += 1;
+    pending.extend(s.relations.iter().map(|r| (sen.clone(), r.clone())));
+    create_examples(t, &sen, &s.examples, report);
+}
+
+fn create_examples(t: &mut wugs_core::Txn<'_>, sen: &str, examples: &[Example], report: &mut ImportReport) {
+    for (j, x) in examples.iter().enumerate() {
+        let mut fields = vec![
+            ("sense", Value::str(sen)),
+            ("pos", Value::str(&pos_seq(j))),
+            ("sentence", Value::str(x.forms.first().map(|(_, t)| t.as_str()).unwrap_or(""))),
+            (F_FORMS, multi_value(&x.forms)),
+            (F_TRANSLATIONS, translations_value(&x.translations)),
+            (F_ATTRS, x.attrs.clone()),
+        ];
+        if let Some((_, tr)) = x.translations.first().and_then(|(_, f)| f.first()) {
+            fields.push(("translation", Value::str(tr)));
+        }
+        if let Some(src) = x.attrs.get_str("source") {
+            fields.push(("reference", Value::str(src)));
+        }
+        if !x.kept.is_empty() {
+            fields.push((F_KEPT, kept_value(&x.kept)));
+        }
+        t.create("example", "exm", SCOPE_LEXICON, fields);
+        report.examples_created += 1;
+    }
+}
+
+fn create_pronunciations(t: &mut wugs_core::Txn<'_>, lex: &str, e: &Entry, report: &mut ImportReport) {
+    for (i, (attrs, forms, media)) in e.pronunciations.iter().enumerate() {
+        let mut fields = vec![
+            ("lexeme", Value::str(lex)),
+            ("pos", Value::str(&pos_seq(i))),
+            (F_FORMS, multi_value(forms)),
+            (F_ATTRS, attrs.clone()),
+        ];
+        if let Some((_, f)) = forms.first().filter(|(_, f)| !f.is_empty()) {
+            fields.push(("form", Value::str(f)));
+        }
+        if !media.is_empty() {
+            fields.push((F_MEDIA, Value::Arr(media.clone())));
+        }
+        t.create("pronunciation", "prn", SCOPE_LEXICON, fields);
+        report.pronunciations_created += 1;
+    }
+}
+
+fn create_variants(t: &mut wugs_core::Txn<'_>, lex: &str, e: &Entry, report: &mut ImportReport) {
+    for (i, (v, attrs)) in e.variants.iter().enumerate() {
+        t.create(
+            "form",
+            "frm",
+            SCOPE_LEXICON,
+            vec![
+                ("lexeme", Value::str(lex)),
+                ("kind", Value::str("variant")),
+                ("form", Value::str(v.first().map(|(_, t)| t.as_str()).unwrap_or(""))),
+                ("pos", Value::str(&pos_seq(i))),
+                (F_FORMS, multi_value(v)),
+                (F_ATTRS, attrs.clone()),
+            ],
+        );
+        report.variants_created += 1;
+    }
+}
+
+/// Give an entry already here what the file has and it lacks: senses, glosses,
+/// a definition, a citation form, a category, a loan source, and examples,
+/// domains, pronunciations and variants when it has none at all. What it has is
+/// never changed, what was deleted here stays deleted, and an entry that says
+/// something else in the file is reported.
+fn fill_entry(project: &mut Project, lex: &str, e: &Entry, domains: &Domains, pending: &mut Vec<(String, Value)>, report: &mut ImportReport) -> Result<(), String> {
+    let p = &project.proj;
+    let text = |m: &MultiText| m.first().map(|(_, t)| p.nfc(t.trim())).filter(|t| !t.is_empty());
+    let mut differs = false;
+    let mut sets: Vec<(&str, String, String, Value)> = Vec::new();
+    // Fill `field` when it says nothing; compare when it says something.
+    let mut take = |kind: &'static str, id: &str, field: &str, theirs: Option<String>| -> Result<(), String> {
+        let Some(theirs) = theirs else { return Ok(()) };
+        match p.field_text(id, field)?.filter(|ours| !ours.trim().is_empty()) {
+            None => sets.push((kind, id.to_string(), field.to_string(), Value::str(&theirs))),
+            Some(ours) => differs |= ours.trim() != theirs,
+        }
+        Ok(())
+    };
+    take("lexeme", lex, "lemma", text(&e.lexical_unit))?;
+    take("lexeme", lex, "citation", text(&e.citation))?;
+    take("lexeme", lex, "pos-of-speech", category(e).map(|c| p.nfc(c.trim())))?;
+    take("lexeme", lex, "borrowed-from", e.borrowed.as_deref().map(|b| p.nfc(b.trim())).filter(|b| !b.is_empty()))?;
+
+    let mine = p.children_by_ref_with_deleted("lexeme", lex, "sense")?;
+    let live = ordered_children(project, "lexeme", lex, "sense")?.len();
+    let mut taken: Vec<String> = Vec::new();
+    let mut new: Vec<&Sense> = Vec::new();
+    let mut new_examples: Vec<(String, &Sense)> = Vec::new();
+    let mut new_domains: Vec<(String, String)> = Vec::new();
+    for s in &e.senses {
+        let mut which = None;
+        for sen in mine.iter().filter(|m| !taken.contains(m)) {
+            if *sen == s.origin || derived_guid(sen) == s.origin || p.field_str(sen, F_ORIGIN)?.as_deref() == Some(&s.origin) || s.id.as_ref().is_some_and(|id| id.contains(&derived_guid(sen))) {
+                which = Some(sen.clone());
+                break;
+            }
+        }
+        if which.is_none() {
+            for sen in mine.iter().filter(|m| !taken.contains(m)) {
+                if !p.is_tombstoned(sen)? && p.field_text(sen, "gloss")?.is_some_and(|g| Some(g.trim().to_string()) == text(&s.gloss)) {
+                    which = Some(sen.clone());
+                    break;
+                }
+            }
+        }
+        let Some(sen) = which else {
+            new.push(s);
+            continue;
+        };
+        taken.push(sen.clone());
+        if p.is_tombstoned(&sen)? {
+            continue;
+        }
+        take("sense", &sen, "gloss", text(&s.gloss))?;
+        take("sense", &sen, "definition", text(&s.definition))?;
+        let stored = field_multi(project, &sen, F_GLOSS)?.unwrap_or_default();
+        for (l, g) in s.gloss.iter().skip(1).filter(|(l, g)| !l.is_empty() && !g.trim().is_empty()) {
+            // An import before glosses had their own fields kept this one for export only.
+            if !stored.iter().skip(1).any(|(k, t)| k == l && t == g) {
+                take("sense", &sen, &format!("gloss:{l}"), Some(p.nfc(g.trim())))?;
+            }
+        }
+        if !s.examples.is_empty() && p.children_by_ref_with_deleted("sense", &sen, "example")?.is_empty() {
+            new_examples.push((sen.clone(), s));
+        }
+        if p.children_by_ref_with_deleted("sense", &sen, "sense-domain")?.is_empty() {
+            let mut codes: Vec<&String> = s.traits.iter().filter(|t| t.get_str("name") == Some(DOMAIN_TRAIT)).filter_map(|t| t.get_str("value").and_then(domain_code)).filter_map(|c| domains.get(c)).collect();
+            codes.sort();
+            codes.dedup();
+            new_domains.extend(codes.into_iter().map(|d| (sen.clone(), d.clone())));
+        }
+    }
+    let none_of = |kind: &str| p.children_by_ref_with_deleted("lexeme", lex, kind).map(|c| c.is_empty());
+    let pronunciations = !e.pronunciations.is_empty() && none_of("pronunciation")?;
+    let variants = !e.variants.is_empty() && none_of("form")?;
+    if differs {
+        report.entries_differ.push(p.field_str(lex, "lemma")?.unwrap_or_default());
+    }
+    if sets.is_empty() && new.is_empty() && new_examples.is_empty() && new_domains.is_empty() && !pronunciations && !variants {
+        return Ok(());
+    }
+    let mut t = project.intent("import-lift");
+    for (kind, id, field, v) in sets {
+        t.set(kind, &id, SCOPE_LEXICON, &field, v)?;
+    }
+    for (i, s) in new.into_iter().enumerate() {
+        create_sense(&mut t, lex, live + i, s, domains, pending, report);
+    }
+    for (sen, s) in new_examples {
+        create_examples(&mut t, &sen, &s.examples, report);
+    }
+    for (sen, dom) in new_domains {
+        t.create("sense-domain", "sdm", SCOPE_LEXICON, vec![("sense", Value::str(&sen)), ("domain", Value::str(&dom))]);
+        report.domains_linked += 1;
+    }
+    if pronunciations {
+        create_pronunciations(&mut t, lex, e, report);
+    }
+    if variants {
+        create_variants(&mut t, lex, e, report);
+    }
+    let res = t.commit()?;
+    report.entries_filled += 1;
+    report.commits += 1;
+    report.findings += res.findings.len();
+    Ok(())
 }
 
 /// `notes` from the first `<note>`'s first form, every note kept for export.
@@ -701,6 +871,12 @@ fn lift_type_of(relation: &str) -> String {
 }
 
 /// Every live lexeme and sense by the LIFT `id` it came with, else its own.
+/// The id a LIFT file knows an entry or a sense by: its own, else one FLEx reads
+/// a guid from, so it keeps the entry's identity and brings it back under it.
+fn lift_id(project: &Project, id: &str) -> Result<String, String> {
+    Ok(project.proj.field_str(id, F_ID)?.unwrap_or_else(|| derived_guid(id)))
+}
+
 fn lift_ids(project: &Project) -> Result<std::collections::HashMap<String, String>, String> {
     let mut out = std::collections::HashMap::new();
     for kind in ["lexeme", "sense"] {
@@ -708,9 +884,7 @@ fn lift_ids(project: &Project) -> Result<std::collections::HashMap<String, Strin
             if project.proj.is_tombstoned(&id)? {
                 continue;
             }
-            if let Some(lift) = project.proj.field_str(&id, F_ID)? {
-                out.insert(lift, id.clone());
-            }
+            out.insert(lift_id(project, &id)?, id.clone());
             out.insert(id.clone(), id);
         }
     }
@@ -773,6 +947,11 @@ pub fn export_lift(project: &Project) -> Result<String, String> {
     }
     lexemes.sort_by(|a, b| (&a.0, a.1, &a.2).partial_cmp(&(&b.0, b.1, &b.2)).unwrap());
 
+    let mut other_glosses: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for (target, field) in p.fields_with_prefix("gloss:")? {
+        other_glosses.entry(target).or_default().push(field);
+    }
+
     let mut root = XmlNode::new("lift").with_attr("producer", "wugs").with_attr("version", "0.13");
     for (lemma, _, lex) in &lexemes {
         let lang = default_lang(project, lex, F_LEXICAL_UNIT)?;
@@ -780,8 +959,11 @@ pub fn export_lift(project: &Project) -> Result<String, String> {
             XmlNode::new("entry"),
             field_value(project, lex, F_ATTRS)?,
             &[
-                ("id", Some(p.field_str(lex, F_ID)?.unwrap_or_else(|| lex.clone()))),
-                ("guid", p.field_str(lex, F_GUID)?),
+                ("id", Some(lift_id(project, lex)?)),
+                ("guid", match (p.field_str(lex, F_GUID)?, p.field_str(lex, F_ID)?) {
+                    (None, None) => Some(derived_guid(lex)),
+                    (guid, _) => guid,
+                }),
                 ("order", p.field_num(lex, "homograph")?.map(num)),
             ],
         );
@@ -803,19 +985,44 @@ pub fn export_lift(project: &Project) -> Result<String, String> {
             }
             entry.children.push(x);
         }
-        for sen in ordered_children(project, "lexeme", lex, "sense")? {
+        let senses = ordered_children(project, "lexeme", lex, "sense")?;
+        // wugs keeps one category an entry, FLEx one a sense: the entry's stands
+        // for its first sense's and every sense that agreed with it.
+        let now = field_value(project, lex, "pos-of-speech")?;
+        let category = p.field_text(lex, "pos-of-speech")?.filter(|c| !c.trim().is_empty());
+        let mut first_category = None;
+        for sen in &senses {
+            first_category = first_category.or(p.field_text(sen, F_GRAMMATICAL_INFO)?);
+        }
+        for sen in senses {
             let mut sense = with_attrs(
                 XmlNode::new("sense"),
                 field_value(project, &sen, F_ATTRS)?,
                 &[
-                    ("id", Some(p.field_str(&sen, F_ID)?.unwrap_or_else(|| sen.clone()))),
+                    ("id", Some(lift_id(project, &sen)?)),
                     ("guid", p.field_str(&sen, F_GUID)?),
                 ],
             );
-            if let Some(gi) = p.field_str(&sen, F_GRAMMATICAL_INFO)? {
+            let stored = p.field_text(&sen, F_GRAMMATICAL_INFO)?;
+            let made_here = field_value(project, &sen, F_ORIGIN)?.is_none();
+            let gi = if now.is_some() && (stored.is_none() && (made_here || first_category.is_none()) || stored.is_some() && stored == first_category) { category.clone() } else { stored };
+            if let Some(gi) = gi {
                 sense.children.push(XmlNode::new("grammatical-info").with_attr("value", &gi));
             }
-            let gl = with_primary(field_multi(project, &sen, F_GLOSS)?, p.field_str(&sen, "gloss")?, "en");
+            let mut gl = with_primary(field_multi(project, &sen, F_GLOSS)?, p.field_str(&sen, "gloss")?, "en");
+            // Glosses in other languages, as they read now.
+            for field in other_glosses.get(&sen).into_iter().flatten() {
+                let lang = &field["gloss:".len()..];
+                let text = p.field_text(&sen, field)?.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+                match (gl.iter().skip(1).position(|(l, _)| l == lang), text) {
+                    (Some(i), Some(t)) => gl[i + 1].1 = t,
+                    (Some(i), None) => {
+                        gl.remove(i + 1);
+                    }
+                    (None, Some(t)) => gl.push((lang.to_string(), t)),
+                    (None, None) => {}
+                }
+            }
             for (l, t) in &gl {
                 sense.children.push(
                     XmlNode::new("gloss")
@@ -944,7 +1151,7 @@ fn relation_nodes(project: &Project, holder: &str, node: &mut XmlNode) -> Result
         let stored = field_value(project, &id, F_ATTRS)?;
         // The other end gets the type as the file wrote it, without the first end's other attributes.
         let lift_type = stored.as_ref().and_then(|a| a.get_str("type")).filter(|t| relation_of(t) == relation).map(str::to_string).unwrap_or_else(|| lift_type_of(&relation));
-        let target = p.field_str(&other, F_ID)?.unwrap_or_else(|| other.clone());
+        let target = lift_id(project, &other)?;
         let base = XmlNode::new("relation");
         node.children.push(with_attrs(base, if own { stored } else { None }, &[("type", Some(lift_type)), ("ref", Some(target))]));
     }
@@ -964,9 +1171,10 @@ fn multi_node(name: &str, m: &MultiText) -> XmlNode {
 }
 
 fn default_lang(project: &Project, id: &str, field: &str) -> Result<String, String> {
-    Ok(field_multi(project, id, field)?
-        .and_then(|m| m.first().map(|(l, _)| l.clone()))
-        .unwrap_or_else(|| "und".to_string()))
+    match field_multi(project, id, field)?.and_then(|m| m.first().map(|(l, _)| l.clone())) {
+        Some(l) => Ok(l),
+        None => crate::languages::vernacular(project),
+    }
 }
 
 fn num(n: f64) -> String {

@@ -302,7 +302,7 @@ pub fn parse(input: &str, tabs: bool) -> Result<Table, String> {
         .chain((0..raw.len()).filter(|&c| specific_translation(&raw[c]).is_some()))
         .find(|&c| c != text_at && Some(c) != group_at && !numeric(&column(c)) && !flags(&column(c)));
     // Excel's trailing columns with no header and nothing in them are dropped.
-    let kept: Vec<usize> = (0..raw.len()).filter(|&c| c != text_at && Some(c) != group_at && Some(c) != translation_at && Some(c) != start_at && Some(c) != end_at && !(raw[c].is_empty() && records.iter().all(|r| r[c].is_empty()))).collect();
+    let kept: Vec<usize> = (0..raw.len()).filter(|&c| !raw[c].eq_ignore_ascii_case(crate::table_return::ID_COLUMN) && c != text_at && Some(c) != group_at && Some(c) != translation_at && Some(c) != start_at && Some(c) != end_at && !(raw[c].is_empty() && records.iter().all(|r| r[c].is_empty()))).collect();
     let mut documents: Vec<(Option<String>, Vec<Row>)> = Vec::new();
     let mut at: std::collections::HashMap<Option<String>, usize> = std::collections::HashMap::new();
     let mut ungrouped = 0;
@@ -339,6 +339,7 @@ pub fn export(p: &wugs_core::Project, segments: &[String]) -> Result<String, Str
         start: Option<f64>,
         end: Option<f64>,
         extras: Vec<(String, String)>,
+        id: String,
     }
     let mut rows = Vec::new();
     let mut extra_names: Vec<String> = Vec::new();
@@ -370,9 +371,12 @@ pub fn export(p: &wugs_core::Project, segments: &[String]) -> Result<String, Str
                 extras.push((name.to_string(), value));
             }
         }
+        let sentence = p.proj.field_str(seg, "content")?.unwrap_or_default();
+        let translation = crate::interchange::translations_of(p, seg)?.into_iter().next().map(|t| t.1).unwrap_or_default();
         rows.push(Row {
-            sentence: p.proj.field_str(seg, "content")?.unwrap_or_default(),
-            translation: crate::interchange::translations_of(p, seg)?.into_iter().next().map(|t| t.1).unwrap_or_default(),
+            id: crate::table_return::id_cell(p, seg, &sentence, &translation),
+            sentence,
+            translation,
             morphemes: if glossed { words.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join(" ") } else { String::new() },
             glosses: if glossed { words.iter().map(|w| w.1.as_str()).collect::<Vec<_>>().join(" ") } else { String::new() },
             start: p.proj.field_num(seg, "start")?,
@@ -392,6 +396,8 @@ pub fn export(p: &wugs_core::Project, segments: &[String]) -> Result<String, Str
     let taken: Vec<String> = head.clone();
     let extra_names: Vec<String> = extra_names.into_iter().filter(|n| !taken.contains(n)).collect();
     head.extend(extra_names.iter().cloned());
+    // Last and narrow: it brings the file back to this text (`table_return`).
+    head.push(crate::table_return::ID_COLUMN.to_string());
     let secs = |ms: Option<f64>| ms.map(|v| format!("{:.3}", v / 1000.0)).unwrap_or_default();
     let mut w = csv::WriterBuilder::new().from_writer(Vec::new());
     w.write_record(&head).map_err(|e| e.to_string())?;
@@ -404,6 +410,7 @@ pub fn export(p: &wugs_core::Project, segments: &[String]) -> Result<String, Str
             rec.extend([secs(r.start), secs(r.end)]);
         }
         rec.extend(extra_names.iter().map(|n| r.extras.iter().find(|e| &e.0 == n).map(|e| e.1.clone()).unwrap_or_default()));
+        rec.push(r.id.clone());
         w.write_record(&rec).map_err(|e| e.to_string())?;
     }
     let bytes = w.into_inner().map_err(|e| e.to_string())?;

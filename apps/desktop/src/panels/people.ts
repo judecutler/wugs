@@ -172,8 +172,9 @@ export const peoplePanel: PanelDef = {
         const next = name.value.trim();
         // A redraw removes the input and may fire blur; Enter then blur must write once.
         if (!name.isConnected || next === "" || next === sent) return;
+        const base = sent;
         sent = next;
-        void act("person_set_name", { person: p.id, name: next });
+        void act("person_set_name", { person: p.id, name: next, base });
       };
       name.onkeydown = (ev) => {
         if (ev.key === "Enter") saveName();
@@ -199,8 +200,9 @@ export const peoplePanel: PanelDef = {
           const save = () => {
             const next = field.value.trim();
             if (next === sent) return;
+            const base = sent;
             sent = next;
-            void act("person_set_detail", { person: p.id, key, value: next });
+            void act("person_set_detail", { person: p.id, key, value: next, base });
           };
           field.onkeydown = (ev) => {
             if (ev.key === "Enter") save();

@@ -238,7 +238,7 @@ Select a segment first. Then use the toolbar buttons or these keys while the tim
 | **Delete** or **Backspace** | Ask to delete the selected segment. |
 | **Escape** | Clear the selection. |
 | Mouse wheel | Zoom in or out around the pointer. |
-| **Shift** + mouse wheel | Scroll the timeline sideways. |
+| **Shift** + mouse wheel, or two fingers sideways on a trackpad | Scroll the timeline sideways. |
 
 To split, first click the waveform inside the selected segment to put the playhead there.
 
@@ -1027,12 +1027,14 @@ All of these are in the **Texts** panel, under **Import and export**.
 
 ### Import files from ELAN, FLEx, Praat and other tools
 
+You can import an ELAN file, a FLEx file, a Praat TextGrid and the other files listed below.
+
 1. Click **Import a file…**.
 2. Choose the file. To bring in several, hold Ctrl (Cmd on a Mac) while you click them; one message then sums them up.
 
 Or drop the file anywhere on the wugs window.
 
-wugs reads these formats:
+### The formats wugs reads
 
 - ELAN `.eaf`: each tier becomes a track (see [Glossing kept in ELAN tiers](#glossing-kept-in-elan-tiers)).
 - FLEx `.flextext` and LIFT `.lift`
@@ -1065,6 +1067,41 @@ A message reports what wugs imported, and the new text is selected. The import r
 
 An ELAN file names its recording. When that recording is on this computer (where the file says, or in the same folder as the `.eaf`, as ELAN itself looks), wugs imports it too and links it to the text, so the text opens with its sound; the message after the import says so. A CHAT file's `@Media:` line and an EXMARaLDA file's referenced file are followed the same way, when the recording sits beside the file. A Praat TextGrid or an Audacity label track names no recording, so wugs looks for one with the same name beside it (`story.TextGrid` and `story.wav`), as Praat and Audacity users keep them. Otherwise, import the audio with **Import audio…** on the Timeline and pick it there.
 
+
+### Work on a text in ELAN and bring it back
+
+Export the text as ELAN, change it in ELAN, save, and import the same file. It goes back into the text it came from, and the message says what happened:
+
+- What you changed in ELAN is changed here: moved boundaries, retyped text.
+- New annotations are added.
+- A segment that was changed both in ELAN and here stays as it is here, and the message names the first. Compare it with the file and settle it by hand.
+- An annotation you deleted in ELAN stays here. Delete it on the Timeline as well.
+
+You can go back and forth with one file as often as you like. The words, morphs and glosses tiers are for reading in ELAN: changes to them are not brought back.
+
+Files exported before this version say less about themselves. Their annotations are matched by track and times, and one that differs is left as it is here.
+
+### Work on a text or the lexicon in FLEx and bring it back
+
+First give the project its language (**Import and export**, the Language row): FLEx matches a file to its writing systems by that code. Then export the text as FLEx (.flextext) and the lexicon as LIFT, and import them in FLEx. FLEx may ask to add the language; answer yes.
+
+When you export from FLEx again and import the file here, it goes back into the same text and the same entries, and wugs takes what was missing here:
+
+- in a text: sentences not written down yet, the morphs and glosses of words nobody had glossed, glosses left empty, and translations. Sentences added in FLEx are added.
+- in the lexicon: new senses, and any gloss, definition, category, citation form, example, semantic domain, pronunciation or variant an entry did not have. Entries added in FLEx are added.
+
+What you already have here never changes. When the file says something else, the message names the first such phrase or entry, so you can compare the two and settle it by hand. What you deleted here stays deleted.
+
+### Fill in or correct a text in Excel and bring it back
+
+Export the text as **Spreadsheet**, open it in Excel, LibreOffice or Google Sheets, and work on it there: fill in translations, correct sentences, add a column for comments. Then import the file (`.csv` or `.xlsx`). It goes back into the same text, and the message says how many sentences, translations and other cells it brought up to date.
+
+- Leave the last column, `wugs id`, as it is. It says which sentence each row is and how it read when it left. You can sort the rows, or delete the ones you do not need.
+- A sentence changed both here and in the table stays as it is here, and the message names the first one.
+- A new row (with an empty `wugs id`) is added at the end of the text.
+- An emptied cell or a deleted row removes nothing here. Changes to the morphemes, glosses and times columns are not read.
+
+The lexicon works the same way: export it as **Spreadsheet**, correct words, categories, glosses, definitions and usage notes, or add rows, and bring it back with **Import a lexicon table…**. Each row knows its sense by its `wugs id`, so a corrected gloss replaces the old one and does not become a second sense. Semantic domains and examples are read from new rows only.
 
 ### Glossing kept in ELAN tiers
 
@@ -1830,7 +1867,7 @@ If a computer is lost or stolen, click **Mark lost…** beside it on another com
 
 ### Settle conflicts
 
-When two people change the same thing before they sync, wugs keeps both versions and shows one. The top bar shows how many conflicts are open; click that count to open the **Conflicts** panel, which lists them.
+Words typed into the same sentence, note or definition on two devices are put together, also when a sync arrives while you are still typing. When two people change the same thing in any other way before they sync, wugs keeps both versions and shows one; that includes a value that arrives while you are typing over the old one. The top bar shows how many conflicts are open; click that count to open the **Conflicts** panel, which lists them.
 
 Each card says what changed, where it is, and every version with its device and time. "shown now" marks the version the project shows.
 

@@ -943,6 +943,9 @@ export class TimelineView {
         this.scrollLanes(ev.deltaY);
       } else if (ev.shiftKey) {
         this.setVp(pan(this.vp(), ev.deltaY !== 0 ? ev.deltaY : ev.deltaX));
+      } else if (Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
+        // Two fingers sideways on a trackpad, or a wheel tilted: along the recording.
+        this.setVp(pan(this.vp(), ev.deltaX));
       } else {
         this.setVp(zoomAround(this.vp(), x, Math.exp(-ev.deltaY * 0.0022)));
       }
@@ -1839,7 +1842,7 @@ export class TimelineView {
     const stack = this.history();
     void this.track((async () => {
       try {
-        const result = await editSegmentContent({ textId: text.id, segmentId: seg.id, content: value });
+        const result = await editSegmentContent({ textId: text.id, segmentId: seg.id, content: value, base: was });
         // Each way writes only over the text the other way left: typed
         // over since (Transcribe, another device), the step is refused.
         let shown = result.content;

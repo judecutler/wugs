@@ -5,17 +5,19 @@ features a mocked backend cannot vouch for. See README.md.
 """
 
 import argparse
+import csv
 import gzip
 import io
 import json
 import random
+import re
 import sys
 import tarfile
 import tempfile
 import traceback
 from pathlib import Path
 
-from drive import DESKTOP, App
+from drive import DESKTOP, WINDOWS, App
 
 STEPS = []
 
@@ -106,14 +108,16 @@ def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, file
         if (off() !== 0) throw new Error(`the names are ${off()} px from their tracks`);
         if (!bar.hidden) { bar.scrollTop = 9999; await wait(200); if (bar.scrollTop === 0 || off() !== 0) throw new Error(`the tracks do not scroll: ${bar.scrollTop}, ${off()}`); bar.scrollTop = 48 * s.tiers.indexOf(tier); await wait(200); }
         const spot = () => { const r = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); return `${r.top} ${r.height}`; };
-        for (let was = '', still = 0; still < 10; still = spot() === was ? still + 1 : 0) { was = spot(); await wait(100); }
+        const spots = []; for (let was = '', still = 0; still < 10; still = spot() === was ? still + 1 : 0) { was = spot(); spots.push(was); await wait(100); if (spots.length > 150) throw new Error('the track never comes to rest: ' + spots.slice(-6).join(' | ')); }
         const seen = () => { const c = t.querySelector('canvas').getBoundingClientRect(); const b = t.querySelector('.tl-lane-bar'); return { spot: spot(), canvas: [c.left, c.top, c.width, c.height], bar: [b.scrollTop, b.scrollHeight, b.clientHeight, b.hidden], rows: [...t.querySelectorAll('.tl-gutter-tier')].map((r) => [r.textContent, r.getBoundingClientRect().top]) }; };
         window.__double = [];
         for (const kind of ['mousedown', 'dblclick']) addEventListener(kind, (e) => window.__double.push([kind, e.clientX, e.clientY, e.offsetX, e.offsetY, e.target.className || e.target.tagName, seen()]), { capture: true });
         new MutationObserver(() => { const i = t.querySelector('input.tl-edit:not([hidden])'); if (i) window.__double.push(['editor', i.value, i.style.top, i.style.left]); }).observe(t, { subtree: true, attributes: true, childList: true, attributeFilter: ['hidden', 'style'] });
+        // On a small screen the panel itself scrolls to its last tracks.
+        t.scrollTop = t.scrollHeight; await wait(200);
         const host = store.getState().text.segments.find((x) => x.id === gone.parent); const row = [...t.querySelectorAll('.tl-gutter-tier')][s.tiers.indexOf(tier)].getBoundingClientRect(); const c = t.querySelector('canvas').getBoundingClientRect();
         const [m, sec] = t.querySelector('.tl-clock-total').textContent.split(':').map(Number); const length = (m * 60 + sec) * 1000;
-        if (row.bottom > t.getBoundingClientRect().bottom) throw new Error('the track is out of sight');
+        if (row.bottom > t.getBoundingClientRect().bottom + 1 || row.top < t.getBoundingClientRect().top) throw new Error('the track is out of sight: ' + JSON.stringify([row.top, row.bottom, t.getBoundingClientRect().top, t.getBoundingClientRect().bottom, t.scrollTop, t.scrollHeight, innerWidth, innerHeight, seen()]));
         return { dependent: over.length, tier: tier.id, host: host.id, x: c.left + (c.width * (host.startMs + host.endMs)) / 2 / length, y: row.top + row.height / 2, row: spot(), screen: [innerWidth, innerHeight, devicePixelRatio] };""",
         str(eaf),
     )
@@ -124,6 +128,60 @@ def an_elan_file_shows_its_dependent_tracks_and_takes_a_new_annotation(app, file
         return until(() => store.getState().text.segments.find((x) => x.content === 'written here'), 'the new annotation');"""
     )
     check(new["parent"] == at["host"] and new["tier"] == at["tier"] and new["startMs"] is None, [new, at, app.run("return window.__double;")])
+
+
+@step
+def a_text_fixed_in_elan_comes_back_once(app, files):
+    path, before = app.run("const T = store.getState().texts.find((t) => t.title.startsWith('Counting')); const e = await api.exportText({ textId: T.id, format: 'elan', folder: args[0] }); return [e.path, (await api.getText({ textId: T.id })).segments.length];", str(files))
+    eaf = Path(path)
+    text = eaf.read_text(encoding="utf-8")
+    check('TIME_VALUE="2720"' in text and "wugs:" not in text, text[:2000])
+    eaf.write_text(text.replace('TIME_VALUE="2720"', 'TIME_VALUE="2700"'), encoding="utf-8")
+    lines, segments = app.run("const r = await api.importFile({ path: args[0] }); await store.refreshAll(); return [r.lines, (await api.getText({ textId: r.text })).segments];", path)
+    check(len(segments) == before, f"{before} segments became {len(segments)}: {lines}")
+    # The sentence and its translation share that boundary.
+    check(sum(s["endMs"] == 2700 for s in segments) == 2 and any("brought up to date" in x for x in lines), lines)
+
+
+@step
+def a_text_glossed_in_flex_comes_back_glossed(app, files):
+    text, before = app.run("const T = store.getState().texts.find((t) => t.title.startsWith('Counting')); const e = await api.exportText({ textId: T.id, format: 'flextext', folder: args[0] }); return [e.path, (await api.getText({ textId: T.id })).segments.length];", str(files))
+    flex = Path(text)
+    xml = flex.read_text(encoding="utf-8")
+    check('vernacular="true"' in xml and 'type="gls"' in xml and 'lang="und"' not in xml, xml[:3000])
+    lines, segments = app.run("const r = await api.importFile({ path: args[0] }); await store.refreshAll(); return [r.lines, (await api.getText({ textId: r.text })).segments.length];", text)
+    check(segments == before and not any("not the same" in x or "got what" in x for x in lines), lines)
+    # The sentence left empty in the tutorial, written, glossed and translated elsewhere.
+    empty = "<phrase" + xml.rsplit("<phrase", 1)[1]
+    head, tail = empty.split(">", 1)
+    done = head + '><words><word><item type="txt" lang="en">sɪks</item></word></words>' + tail[tail.index("</phrase>"):]
+    flex.write_text(xml.replace(empty, done), encoding="utf-8")
+    lines = app.run("const r = await api.importFile({ path: args[0] }); await store.refreshAll(); return r.lines;", text)
+    check(any("got what the file adds" in x for x in lines), lines)
+
+    lift = app.run("const e = await api.exportLexicon({ format: 'lift', folder: args[0] }); return e.path;", str(files))
+    lexicon = Path(lift)
+    xml = lexicon.read_text(encoding="utf-8")
+    end = xml.index("</sense>") + len("</sense>")
+    lexicon.write_text(xml[:end] + '<sense id="new_33333333-0000-4000-8000-000000000001"><gloss lang="en"><text>from FLEx</text></gloss></sense>' + xml[end:], encoding="utf-8")
+    count = "(await api.lexiconList({ query: '' })).reduce((n, e) => [n[0] + 1, n[1] + e.glosses.length], [0, 0])"
+    was = app.run(f"return {count};")
+    lines, now = app.run(f"const r = await api.importFile({{ path: args[0] }}); await store.refreshAll(); return [r.lines, {count}];", lift)
+    check(now == [was[0], was[1] + 1], f"{was} became {now}: {lines}")
+
+
+@step
+def a_spreadsheet_filled_in_comes_back(app, files):
+    path, before = app.run("const T = store.getState().texts.find((t) => t.title.startsWith('Counting')); const e = await api.exportText({ textId: T.id, format: 'table', folder: args[0] }); return [e.path, (await api.getText({ textId: T.id })).segments.length];", str(files))
+    sheet = Path(path)
+    with sheet.open(encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.reader(f))
+    check(rows[0][-1] == "wugs id" and len(rows) > 2, rows)
+    rows[1][1] = "corrected in a spreadsheet"
+    with sheet.open("w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerows(rows)
+    lines, says = app.run("const r = await api.importFile({ path: args[0] }); await store.refreshAll(); return [r.lines, (await api.getText({ textId: r.text })).segments.map((s) => s.content)];", path)
+    check(len(says) == before and "corrected in a spreadsheet" in says, [lines, says])
 
 
 @step
@@ -149,29 +207,128 @@ def tables_for_python_and_r_are_written(app, files):
 
 
 @step
+def a_recordings_card_shows_its_length(app, files):
+    says = app.run("const m = await show('media'); return until(() => [...m.querySelectorAll('.bin-time')].map((x) => x.textContent).find((x) => x !== ''), 'the length');")
+    check(re.fullmatch(r"\d+:\d\d", says), says)
+
+
+@step
 def every_panel_opens_in_every_kit(app, files):
     ids = app.run("return Object.keys((await import('/src/panels/registry.ts')).PANELS);")
-    seen, blank = set(), []
+    seen, blank, broken = set(), [], []
     for kit in ["org.wugs.scrolls", "org.wugs.glyphs", "org.wugs.tongues"]:
         app.run("const w = await import('/src/kits/workspace.ts'); await w.useKit(args[0], false); await wait(500);", kit)
         for i in ids:
             shown = app.run(
                 """const { SHOW_PANEL } = await import('/src/panels/panel.ts'); window.dispatchEvent(new CustomEvent(SHOW_PANEL, { detail: args[0] })); await wait(150);
-                const e = document.querySelector('.panel-' + args[0]); if (!e || !e.offsetParent) return null; for (let n = 0; n < 60 && e.innerText.trim().length < 3; n++) await wait(150); return e.innerText.trim().length;""",
+                const e = document.querySelector('.panel-' + args[0]); if (!e || !e.offsetParent) return null; for (let n = 0; n < 60 && e.innerText.trim().length < 3; n++) await wait(150);
+                // A field the page and the backend name differently shows up as one of these.
+                return [e.innerText.trim().length, [...e.innerText.matchAll(/.*(NaN|\\bundefined\\b|\\[object ).*/g)].map((m) => m[0])];""",
                 i,
             )
             if shown is not None:
+                shown, odd = shown
+                broken += [(i, x) for x in odd]
                 seen.add(i)
                 if shown < 3:
                     blank.append((kit, i))
     check(not blank, f"nothing in {blank}")
+    check(not broken, broken)
     check(seen == set(ids), f"never shown: {sorted(set(ids) - seen)}")
+
+
+@step
+def two_devices_pair_work_apart_and_agree(app, files):
+    if WINDOWS:
+        return  # Both copies would share the one user's folders there.
+    eaf = DESKTOP.parents[1] / "crates" / "wugs-elan" / "tests" / "fixtures" / "sample.eaf"
+    app.run("await store.enterProject(await api.createProject({ path: args[0], researcher: 'prs_Ana' })); const r = await api.importFile({ path: args[1] }); await store.refreshAll(); await store.selectText(r.text);", str(files / "field"), str(eaf))
+    apart = files / "second-computer"
+    apart.mkdir()
+    desk = App(apart, app.shots, second=True)
+    try:
+        # The code and the port as the Devices panel shows them.
+        digits, port = app.run("const d = await show('devices'); await press(d, 'Show pairing code'); const c = await until(() => d.querySelector('.pair-code'), 'the code'); return [c.textContent.replace(' ', ''), d.innerText.match(/port (\\d+)/)[1]];")
+        joined = desk.run("const j = await api.pairJoin({ path: args[0], researcher: 'prs_Ben', addr: '127.0.0.1:' + args[1], code: args[2], label: 'Desk' }); await store.enterProject(j.project); return j.standing;", str(files / "desk"), port, digits)
+        check(joined == "member", joined)
+        port = app.run("const d = await show('devices'); await press(d, 'Make this device reachable'); await until(() => /Reachable for sync on port/.test(d.innerText), 'the port'); return d.innerText.match(/sync on port (\\d+)/)[1];")
+        sync = "const d = await show('devices'); type(await until(() => d.querySelector('form.inline input'), 'the address'), '127.0.0.1:' + args[0]); window.__toasts = []; const n = 0; await press(d, 'Sync now'); await until(() => window.__toasts.slice(n).find((t) => /Synced with|sync/i.test(t)), 'the report'); await until(() => { const b = [...document.querySelectorAll('.panel-devices button')].find((x) => x.textContent === 'Sync now'); return b && !b.disabled; }, 'the end of the sync'); return window.__toasts.slice(n);"
+        report = desk.run(sync, port)
+        check(any("Synced with" in t for t in report), report)
+        first = "const T = store.getState().texts[0]; if (store.getState().text?.id !== T.id) await store.selectText(T.id); const g = (x) => x.content.startsWith('köpekler'); const s = store.getState().text.segments.find(g); const at = { textId: T.id, segmentId: s.id };"
+        same = "return JSON.stringify((await api.getText({ textId: store.getState().texts[0].id })).segments.map((s) => [s.id, s.content, s.startMs, s.endMs]));"
+        check(desk.run(first + same) == app.run(first + same), "the text did not arrive whole")
+
+        # Apart: both add to one sentence, and each glosses its first word another way.
+        gloss = first + "let v = await api.glossGet(at); if (v.words.length === 0) { await api.glossTokenize({ ...at, forms: ['köpekler', 'geldi'] }); v = await api.glossGet(at); } return v.words[0].id;"
+        token = app.run(gloss)
+        desk.run(sync, port)
+        write = first + "await api.glossApply({ ...at, tokenId: args[0], morphs: [{ surface: 'köpekler', type: 'root', gloss: args[1] }] }); const now = store.getState().text.segments.find((x) => x.id === s.id).content; await api.editSegmentContent({ ...at, content: args[2] === 'end' ? now + ' burada' : 'işte ' + now, base: now });"
+        app.run(write.replace("g = (x) => x.content.startsWith('köpekler')", "g = (x) => x.content.includes('köpekler')"), token, "dogs", "end")
+        desk.run(write.replace("g = (x) => x.content.startsWith('köpekler')", "g = (x) => x.content.includes('köpekler')"), token, "hounds", "start")
+        for _ in range(2):
+            desk.run(sync, port)
+        both = [x.run(same) for x in (app, desk)]
+        check(both[0] == both[1], both)
+        check("işte köpekler geldi burada" in both[0], f"both people's words stay in the sentence: {both[0][:300]}")
+
+        # A sync that lands while Ben is typing in Transcribe: he saves what he typed, and Ana's words stay.
+        for x in (app, desk):
+            x.run("await store.refreshAll();")
+        desk.run(first.replace("startsWith('köpekler')", "includes('köpekler')") + "store.selectSegment({ textId: T.id, segmentId: s.id }); const p = await show('transcribe'); const f = await until(() => p.querySelector('.tx-field'), 'the field'); await until(() => f.value === s.content, 'its text'); f.focus(); type(f, 'evet ' + f.value);")
+        app.run(first.replace("startsWith('köpekler')", "includes('köpekler')") + "await api.editSegmentContent({ ...at, content: s.content + ' hemen', base: s.content });")
+        desk.run("await api.syncNow({ addr: '127.0.0.1:' + args[0] }); await store.refreshAll(); const f = document.querySelector('.panel-transcribe .tx-field'); if (!f.value.startsWith('evet')) throw new Error('the draft went: ' + f.value); f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait(500);", port)
+        desk.run(sync, port)
+        both = [x.run(same) for x in (app, desk)]
+        check(both[0] == both[1] and "evet işte köpekler geldi burada hemen" in both[0], both)
+
+        counts = [x.run("return await api.conflictCount();") for x in (app, desk)]
+        check(counts[0] == counts[1] and counts[0] > 0, f"the two glosses are a question for people: {counts}")
+
+        # One of them settles it in the Conflicts panel, and the other sees it settled.
+        app.run("await store.refreshAll(); const c = await show('conflicts'); for (let i = 0; i < 10 && (await api.conflictCount()) > 0; i++) { await press(c, 'Keep this'); await wait(400); }")
+        desk.run(sync, port)
+        counts = [x.run("return await api.conflictCount();") for x in (app, desk)]
+        check(counts == [0, 0], counts)
+
+        # The same with a gloss, which holds one value: what arrived under Ben's typing is his to choose, not gone.
+        has = first.replace("startsWith('köpekler')", "includes('köpekler')")
+        desk.run("await store.refreshAll();" + has + "store.selectSegment({ textId: T.id, tierId: s.tier, segmentId: s.id }); const p = await show('gloss'); const f = await until(() => p.querySelector('.gl-cell input'), 'the gloss cell'); f.focus(); type(f, 'canine');")
+        app.run(has + "const v = await api.glossGet(at); await api.glossSet({ ...at, morphId: v.words.flatMap((w) => w.morphs)[0].id, gloss: 'wolf', lang: null });")
+        desk.run("await api.syncNow({ addr: '127.0.0.1:' + args[0] }); await store.refreshAll(); await wait(500); const f = document.querySelector('.panel-gloss .gl-cell input'); if (f.value !== 'canine') throw new Error('the draft went: ' + f.value); f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait(500);", port)
+        desk.run(sync, port)
+        said = [x.run(has + "return [await api.conflictCount(), (await api.glossGet(at)).words.flatMap((w) => w.morphs)[0].gloss];") for x in (app, desk)]
+        check(said == [[1, "canine"]] * 2, said)
+        # And with a text's details, a person's name and a recording's: each saved over what its field showed.
+        app.run("const T = store.getState().texts[0].id; await api.setTextMetadata({ textId: T, key: 'Genre', value: 'tale' }); await api.peopleCommand('person_add', { name: 'Ayse', role: 'speaker' });")
+        desk.run(sync, port)
+        app.run("const T = store.getState().texts[0].id; await api.setTextMetadata({ textId: T, key: 'Genre', value: 'folktale', base: 'tale' }); const p = (await api.peopleCommand('people_view')).people[0]; await api.peopleCommand('person_set_name', { person: p.id, name: 'Ayşe Kaya', base: 'Ayse' });")
+        desk.run("await api.syncNow({ addr: '127.0.0.1:' + args[0] }); const T = store.getState().texts[0].id; await api.setTextMetadata({ textId: T, key: 'Genre', value: 'myth', base: 'tale' }); const p = (await api.peopleCommand('people_view')).people[0]; await api.peopleCommand('person_set_name', { person: p.id, name: 'Ayşe K.', base: 'Ayse' });", port)
+        desk.run(sync, port)
+        said = [x.run("return await api.conflictCount();") for x in (app, desk)]
+        check(said == [3, 3], said)
+
+        # A lost device is turned away.
+        app.run("const d = await show('devices'); await press(d, 'Mark lost…'); await press(d, 'Mark lost'); await until(() => [...d.querySelectorAll('.badge')].some((b) => b.textContent === 'lost'), 'the mark');")
+        app.run(first + "await api.setTextMetadata({ textId: T.id, key: 'place', value: 'Ankara' });")
+        try:
+            report = desk.run(sync, port)
+        except RuntimeError as e:
+            report = [str(e)]
+        # The toast of the last good sync may still have been on screen.
+        check("Synced with" not in report[-1] and "closed the connection" in report[-1], report)
+        check("Ankara" not in desk.run("return JSON.stringify(await api.textMetadata({ textId: store.getState().texts[0].id }));"), "a lost device still received work")
+        errors = desk.said()[1]
+        check(not errors, errors)
+    finally:
+        desk.close()
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", default=str(Path(tempfile.gettempdir()) / "wugs-real-app"), help="screenshots and the app's log")
     ap.add_argument("--only", default="", help="steps whose name holds this (the tutorial always opens)")
+    ap.add_argument("--size", default="", help="the window's size, such as 1028x665: what CI's Windows screen leaves")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     failed = []
@@ -181,7 +338,10 @@ def main():
         make_files(files)
         app = App(Path(scratch), Path(a.out))
         try:
-            print(app.run("return navigator.userAgent;"))
+            if a.size:
+                w, h = map(int, a.size.split("x"))
+                app.call("POST", f"/session/{app.session}/window/rect", {"width": w, "height": h})
+            print(app.run("return `${navigator.userAgent}, ${innerWidth} by ${innerHeight}`;"))
             for f in STEPS:
                 if a.only not in f.__name__ and f is not STEPS[0]:
                     continue

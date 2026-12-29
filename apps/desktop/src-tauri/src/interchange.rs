@@ -257,6 +257,25 @@ pub(crate) fn same_text(p: &wugs_core::Project, title: &str, units: &[String]) -
     same_text_among(p, &candidates, units)
 }
 
+/// What a file exported from wugs and changed in ELAN brought back.
+fn elan_return_lines(r: &wugs_elan::ImportReport) -> Vec<String> {
+    let one = |n: usize, a: &'static str, b: &'static str| if n == 1 { a } else { b };
+    let mut out = Vec::new();
+    if r.segments_updated > 0 {
+        let n = r.segments_updated;
+        out.push(format!("{} changed in the file, so {} brought up to date here.", plural(n, "segment was", "segments were"), one(n, "it is", "they are")));
+    }
+    if let Some(first) = r.segments_differ.first() {
+        let (n, first) = (r.segments_differ.len(), first.chars().take(60).collect::<String>());
+        out.push(format!("{} changed both here and in the file, and {} as here (the first: «{first}»).", plural(n, "segment was", "segments were"), one(n, "stays", "stay")));
+    }
+    if r.segments_missing > 0 {
+        let n = r.segments_missing;
+        out.push(format!("{} no longer in the file and {} here. Delete {} on the Timeline if you meant to.", plural(n, "segment is", "segments are"), one(n, "stays", "stay"), one(n, "it", "them")));
+    }
+    out
+}
+
 /// Which of these texts (already found by title) holds exactly these units.
 pub(crate) fn same_text_among(p: &wugs_core::Project, candidates: &[String], units: &[String]) -> Result<Option<String>, String> {
     let (_, transcription) = crate::concordance::corpus_tiers(p)?;
@@ -410,6 +429,7 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
                 plural(r.segments_created, "segment", "segments"),
                 plural(r.segments_skipped, "segment was", "segments were")
             ));
+            lines.extend(elan_return_lines(&r));
             (Some(r.text), false)
         }
         Format::FlexText => {
@@ -431,6 +451,13 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
                     r.links_ambiguous,
                     r.links_unmatched
                 ));
+            }
+            if r.phrases_filled > 0 {
+                lines.push(format!("{} got what the file adds to them: words, glosses or a translation that were missing here.", plural(r.phrases_filled, "phrase", "phrases")));
+            }
+            if let Some(first) = r.phrases_differ.first() {
+                let (n, first) = (r.phrases_differ.len(), first.chars().take(60).collect::<String>());
+                lines.push(format!("{} not the same in the file, and {} as here (the first: «{first}»).", plural(n, "phrase is", "phrases are"), if n == 1 { "stays" } else { "stay" }));
             }
             lines.extend(not_carried(&r.not_carried.0));
             (r.texts.first().cloned(), false)
@@ -456,6 +483,13 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
                 plural(r.senses_created, "sense", "senses"),
                 plural(r.entries_skipped, "entry was", "entries were")
             ));
+            if r.entries_filled > 0 {
+                lines.push(format!("{} got what the file adds to them: senses, glosses, categories or examples that were missing here.", plural(r.entries_filled, "entry", "entries")));
+            }
+            if let Some(first) = r.entries_differ.first() {
+                let n = r.entries_differ.len();
+                lines.push(format!("{} not the same in the file, and {} as here (the first: «{first}»).", plural(n, "entry is", "entries are"), if n == 1 { "stays" } else { "stay" }));
+            }
             if r.pronunciations_created > 0 || r.examples_created > 0 || r.relations_created > 0 {
                 let parts: Vec<String> = [
                     (r.pronunciations_created > 0).then(|| plural(r.pronunciations_created, "pronunciation", "pronunciations")),
@@ -676,6 +710,10 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
         Format::Table { tabs } => {
             if input.contains('\0') {
                 return Err(format!("{file_name} is not valid UTF-8 or UTF-16 text; it may be damaged, so nothing was imported"));
+            }
+            if let Some(r) = crate::table_return::bring_back(p, input, tabs).map_err(|e| format!("{file_name}: {e}"))? {
+                lines.extend(crate::table_return::lines(&r));
+                return Ok(Imported { format: format.name().into(), text: Some(r.text), lexicon: false, lines, recording: None });
             }
             let table = crate::table_text::parse(input, tabs).map_err(|e| format!("{file_name}: {e}"))?;
             if table.documents.is_empty() {
@@ -1296,47 +1334,7 @@ pub(crate) fn one_track(p: &wugs_core::Project, text_id: &str, notes: &mut Vec<S
 /// A sentence's translations: segments naming it as `parent` on a
 /// translation track, with the track's language when it has one.
 pub(crate) fn translations_of(p: &wugs_core::Project, segment: &str) -> Result<Vec<(Option<String>, String)>, String> {
-    let mut out = Vec::new();
-    for child in p.proj.children_by_ref("parent", segment, "segment")? {
-        if p.proj.is_tombstoned(&child)? {
-            continue;
-        }
-        let tier = p.proj.field_str(&child, "tier")?.unwrap_or_default();
-        if session::tier_role(p, &tier)?.as_deref() != Some("translation") {
-            continue;
-        }
-        let content = p.proj.field_str(&child, "content")?.unwrap_or_default();
-        if !content.trim().is_empty() {
-            out.push((p.proj.field_text(&tier, "language")?, content));
-        }
-    }
-    if out.is_empty() {
-        // A timed sentence with no paired translation: the translation
-        // segment overlapping it most on a time-aligned translation track
-        // (ELAN's shape, and the tutorial's), as CLDF's examples pair them.
-        let (Some(start), Some(end)) = (p.proj.field_num(segment, "start")?, p.proj.field_num(segment, "end")?) else { return Ok(out) };
-        let Some(text) = p.proj.field_str(segment, "text")? else { return Ok(out) };
-        let mut best: Option<(f64, String, String)> = None;
-        for other in p.proj.ordered_children("text", &text, "segment")? {
-            if other == segment || p.proj.is_tombstoned(&other)? || p.proj.field_str(&other, "parent")?.is_some() {
-                continue;
-            }
-            let tier = p.proj.field_str(&other, "tier")?.unwrap_or_default();
-            if session::tier_role(p, &tier)?.as_deref() != Some("translation") {
-                continue;
-            }
-            let (Some(a), Some(b)) = (p.proj.field_num(&other, "start")?, p.proj.field_num(&other, "end")?) else { continue };
-            let overlap = end.min(b) - start.max(a);
-            let content = p.proj.field_str(&other, "content")?.unwrap_or_default();
-            if overlap > 0.0 && !content.trim().is_empty() && best.as_ref().is_none_or(|(o, _, _)| overlap > *o) {
-                best = Some((overlap, tier, content));
-            }
-        }
-        if let Some((_, tier, content)) = best {
-            out.push((p.proj.field_text(&tier, "language")?, content));
-        }
-    }
-    Ok(out)
+    wugs_flex::languages::translations_of(p, segment)
 }
 
 /// Save a document the app built (a text's interlinear examples as LaTeX,
@@ -2075,7 +2073,10 @@ mod tests {
         let e = export_text(&mut s, &text, Format::Table { tabs: false }, &out).unwrap();
         assert!(e.path.ends_with("stories.csv"), "{}", e.path);
         let written = fs::read_to_string(&e.path).unwrap();
-        assert_eq!(written, "\u{feff}sentence,translation,speaker\nnikani ŋai,\"I count one, then\",Ana\nkesi toru,Two dogs,Ben\n");
+        // The last column brings the file back to this text.
+        let bare = |t: &str| t.lines().map(|l| l.rsplit_once(',').unwrap().0.to_string() + "\n").collect::<String>();
+        assert!(written.lines().next().unwrap().ends_with(",wugs id"), "{written}");
+        assert_eq!(bare(&written), "\u{feff}sentence,translation,speaker\nnikani ŋai,\"I count one, then\",Ana\nkesi toru,Two dogs,Ben\n");
         // A glossed sentence gains its morphemes and glosses.
         let p = session::project(&mut s).unwrap();
         let seg = p.proj.ordered_children("text", &text, "segment").unwrap().into_iter().find(|x| p.proj.field_str(x, "content").unwrap().as_deref() == Some("nikani ŋai")).unwrap();
@@ -2084,7 +2085,11 @@ mod tests {
         p.apply_analysis(&text, &toks[0], &[spec("ni", "prefix", "1SG"), spec("kani", "root", "count")]).unwrap();
         let again = export_text(&mut s, &text, Format::Table { tabs: false }, &out).unwrap();
         let written = fs::read_to_string(&again.path).unwrap();
-        assert!(written.starts_with("\u{feff}sentence,translation,morphemes,glosses,speaker\nnikani ŋai,\"I count one, then\",ni-kani ŋai,1SG-count ?,Ana\nkesi toru,Two dogs,,,Ben\n"), "{written}");
+        assert!(bare(&written).starts_with("\u{feff}sentence,translation,morphemes,glosses,speaker\nnikani ŋai,\"I count one, then\",ni-kani ŋai,1SG-count ?,Ana\nkesi toru,Two dogs,,,Ben\n"), "{written}");
+        fs::write(&again.path, written.replace("Two dogs", "Two big dogs")).unwrap();
+        let back = import_file(&mut s, &again.path).unwrap();
+        assert_eq!(back.text.as_deref(), Some(text.as_str()), "no second text");
+        assert!(back.lines[0].contains("1 translation brought up to date"), "{:?}", back.lines);
         drop(s);
         fs::remove_dir_all(dir).ok();
     }

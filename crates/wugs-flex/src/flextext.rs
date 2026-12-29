@@ -52,7 +52,14 @@ pub struct ImportReport {
     pub texts: Vec<String>,
     pub texts_created: usize,
     pub phrases_created: usize,
+    /// Phrases already here (matched by guid, else by what they say).
     pub phrases_skipped: usize,
+    /// Of those, the ones that got something they lacked: their text, words,
+    /// morphs, glosses or a translation.
+    pub phrases_filled: usize,
+    /// Of those, the ones that say something else in the file. They stay as
+    /// they are here; this is what they say here.
+    pub phrases_differ: Vec<String>,
     pub tokens_created: usize,
     pub morphs_created: usize,
     /// Morphs linked to the one lexicon sense whose lemma and gloss match.
@@ -141,12 +148,13 @@ fn flex_morph_type(wugs: Option<&str>, original: Option<&str>) -> Option<String>
 ///
 /// Txns: one for the shared tiers (config scope), one per text creation, one
 /// per phrase (segment, free translation, tokens and morphs; text scope).
-/// Phrases already in the project, matched by origin, are skipped with their
-/// whole subtree.
+/// A phrase already in the project (matched by origin, else by what it says in
+/// a text already here) keeps everything it has and takes only what it lacks,
+/// so a text sent to FLEx for glossing comes back glossed.
 pub fn import_flextext(project: &mut Project, input: &str, title_fallback: &str) -> Result<ImportReport, ImportError> {
     let mut report = ImportReport::default();
     let texts = parse_flextext(input, &mut report)?;
-    let (baseline, free) = ensure_tiers(project, &mut report)?;
+    let mut flex_tiers: Option<(String, String)> = None;
     let senses = SenseIndex::build(project)?;
     let mut text_index = origin_index(project, "text")?;
     for t in crate::lift::live_of_kind(project, "text")? {
@@ -191,15 +199,38 @@ pub fn import_flextext(project: &mut Project, input: &str, title_fallback: &str)
             m
         };
 
+        let which = match_phrases(project, &it, &existing)?;
+        // New phrases of a text that was not FLEx's go on its own track.
+        let mut tiers: Option<(String, String)> = None;
+        if let Some(seg) = which.values().min() {
+            let own = project.proj.field_str(seg, "tier")?.unwrap_or_default();
+            if !own.is_empty() && project.proj.field_str(&own, F_ORIGIN)?.as_deref() != Some(TIER_BASELINE) {
+                tiers = Some((own.clone(), String::new()));
+            }
+        }
+
         let mut phrase_no = 0;
         for (pi, para) in it.paragraphs.iter().enumerate() {
             for ph in &para.phrases {
                 let pos = pos_seq(phrase_no);
                 phrase_no += 1;
-                if existing.contains_key(&ph.origin) {
+                if let Some(seg) = which.get(&ph.origin) {
                     report.phrases_skipped += 1;
+                    fill_phrase(project, &text, seg, &pos, ph, &senses, &mut report)?;
                     continue;
                 }
+                if tiers.is_none() {
+                    if flex_tiers.is_none() {
+                        flex_tiers = Some(ensure_tiers(project, &mut report)?);
+                    }
+                    tiers.clone_from(&flex_tiers);
+                }
+                if let Some((own, free)) = &mut tiers {
+                    if free.is_empty() && first(&ph.items, "gls").is_some() {
+                        *free = translation_tier(project, own)?;
+                    }
+                }
+                let (baseline, free) = tiers.clone().expect("set above");
                 let mut t = project.intent("import-flextext");
                 let mut fields = vec![
                     ("text", Value::str(&text)),
@@ -245,59 +276,7 @@ pub fn import_flextext(project: &mut Project, input: &str, title_fallback: &str)
                         ],
                     );
                 }
-                for (wi, w) in ph.words.iter().enumerate() {
-                    let (kind, form) = match first(&w.items, "txt").or_else(|| first(&w.items, "punct")) {
-                        Some(i) => (i.kind.as_str(), i.text.as_str()),
-                        None => ("txt", ""),
-                    };
-                    let mut fields = vec![
-                        ("segment", Value::str(&seg)),
-                        ("pos", Value::str(&pos_seq(wi))),
-                        ("form", Value::str(form)),
-                        (F_WORD_KIND, Value::str(if kind == "punct" { "punct" } else { "word" })),
-                        (F_ORIGIN, Value::str(&w.origin)),
-                        (F_ITEMS, items_value(&w.items)),
-                        (F_ATTRS, w.attrs.clone()),
-                    ];
-                    if let Some(g) = &w.guid {
-                        fields.push((F_GUID, Value::str(g)));
-                    }
-                    let tok = t.create("token", "tok", &text, fields);
-                    report.tokens_created += 1;
-                    for (mi, m) in w.morphs.iter().enumerate() {
-                        let surface = first(&m.items, "txt").map(|i| i.text.as_str()).unwrap_or("");
-                        let mut fields = vec![
-                            ("token", Value::str(&tok)),
-                            ("pos", Value::str(&pos_seq(mi))),
-                            ("surface", Value::str(surface)),
-                            ("type", Value::str(morph_type(m.flex_type.as_deref()))),
-                            (F_ORIGIN, Value::str(&m.origin)),
-                            (F_ITEMS, items_value(&m.items)),
-                            (F_ATTRS, m.attrs.clone()),
-                        ];
-                        let gloss = first(&m.items, "gls").map(|i| i.text.clone());
-                        if let Some(g) = &gloss {
-                            fields.push(("gloss", Value::str(g)));
-                        }
-                        if let Some(ft) = &m.flex_type {
-                            fields.push((F_MORPH_TYPE, Value::str(ft)));
-                        }
-                        if let Some(g) = &m.guid {
-                            fields.push((F_GUID, Value::str(g)));
-                        }
-                        let cf = first(&m.items, "cf").map(|i| i.text.as_str()).unwrap_or(surface);
-                        match senses.lookup(cf, gloss.as_deref()) {
-                            Link::One(sen) => {
-                                fields.push(("sense", Value::str(&sen)));
-                                report.senses_linked += 1;
-                            }
-                            Link::Many => report.links_ambiguous += 1,
-                            Link::None => report.links_unmatched += 1,
-                        }
-                        t.create("morph", "mor", &text, fields);
-                        report.morphs_created += 1;
-                    }
-                }
+                create_words(&mut t, &text, &seg, &ph.words, &senses, &mut report);
                 let res = t.commit()?;
                 report.phrases_created += 1;
                 report.commits += 1;
@@ -306,6 +285,255 @@ pub fn import_flextext(project: &mut Project, input: &str, title_fallback: &str)
         }
     }
     Ok(report)
+}
+
+/// Which segment here each phrase of the file is: by guid or origin, else, in a
+/// text already here, the first unclaimed one saying the same.
+fn match_phrases(project: &Project, it: &IText, existing: &HashMap<String, String>) -> Result<HashMap<String, String>, String> {
+    let phrases = || it.paragraphs.iter().flat_map(|p| &p.phrases);
+    let mut which: HashMap<String, String> = HashMap::new();
+    for ph in phrases() {
+        if let Some(seg) = existing.get(&ph.origin) {
+            which.insert(ph.origin.clone(), seg.clone());
+        }
+    }
+    let taken: std::collections::HashSet<&String> = which.values().collect();
+    let mut free: HashMap<String, Vec<String>> = HashMap::new();
+    let mut rest: Vec<&String> = existing.values().filter(|s| !taken.contains(s)).collect();
+    rest.sort();
+    rest.dedup();
+    let mut placed = Vec::new();
+    for seg in rest {
+        placed.push((project.proj.field_str(seg, "pos")?.unwrap_or_default(), seg.clone()));
+    }
+    placed.sort();
+    for (_, seg) in placed.into_iter().rev() {
+        let role = crate::languages::tier_role(project, &project.proj.field_str(&seg, "tier")?.unwrap_or_default())?;
+        let says = letters(&project.proj.field_str(&seg, "content")?.unwrap_or_default());
+        if !says.is_empty() && matches!(role.as_deref(), None | Some("transcription")) {
+            free.entry(says).or_default().push(seg);
+        }
+    }
+    for ph in phrases() {
+        if !which.contains_key(&ph.origin) {
+            if let Some(seg) = free.get_mut(&letters(&project.proj.nfc(&phrase_content(ph)))).and_then(Vec::pop) {
+                which.insert(ph.origin.clone(), seg);
+            }
+        }
+    }
+    Ok(which)
+}
+
+/// A line's letters, marks and digits: what two spellings of its spacing and
+/// punctuation share.
+fn letters(s: &str) -> String {
+    wugs_model::words_of(s).concat().chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// The first translation track paired with `sentences`, made when there is none.
+fn translation_tier(project: &mut Project, sentences: &str) -> Result<String, String> {
+    for t in project.proj.entities_of_kind("tier")? {
+        if project.proj.field_str(&t, "kind")?.as_deref() == Some("symbolic-association")
+            && project.proj.field_str(&t, "parent")?.as_deref() == Some(sentences)
+            && crate::languages::tier_role(project, &t)?.as_deref() == Some("translation")
+        {
+            return Ok(t);
+        }
+    }
+    Ok(project.add_translation_tier("translation", sentences)?.0)
+}
+
+fn word_form(w: &Word) -> (&str, &str) {
+    match first(&w.items, "txt").or_else(|| first(&w.items, "punct")) {
+        Some(i) => (i.kind.as_str(), i.text.as_str()),
+        None => ("txt", ""),
+    }
+}
+
+fn create_words(t: &mut wugs_core::Txn<'_>, text: &str, seg: &str, words: &[Word], senses: &SenseIndex, report: &mut ImportReport) -> Vec<String> {
+    let mut out = Vec::new();
+    for (wi, w) in words.iter().enumerate() {
+        let (kind, form) = word_form(w);
+        let mut fields = vec![
+            ("segment", Value::str(seg)),
+            ("pos", Value::str(&pos_seq(wi))),
+            ("form", Value::str(form)),
+            (F_WORD_KIND, Value::str(if kind == "punct" { "punct" } else { "word" })),
+            (F_ORIGIN, Value::str(&w.origin)),
+            (F_ITEMS, items_value(&w.items)),
+            (F_ATTRS, w.attrs.clone()),
+        ];
+        if let Some(g) = &w.guid {
+            fields.push((F_GUID, Value::str(g)));
+        }
+        let tok = t.create("token", "tok", text, fields);
+        report.tokens_created += 1;
+        create_morphs(t, text, &tok, &w.morphs, senses, report);
+        out.push(tok);
+    }
+    out
+}
+
+fn create_morphs(t: &mut wugs_core::Txn<'_>, text: &str, tok: &str, morphs: &[Morph], senses: &SenseIndex, report: &mut ImportReport) {
+    for (mi, m) in morphs.iter().enumerate() {
+        let surface = first(&m.items, "txt").map(|i| i.text.as_str()).unwrap_or("");
+        let mut fields = vec![
+            ("token", Value::str(tok)),
+            ("pos", Value::str(&pos_seq(mi))),
+            ("surface", Value::str(surface)),
+            ("type", Value::str(morph_type(m.flex_type.as_deref()))),
+            (F_ORIGIN, Value::str(&m.origin)),
+            (F_ITEMS, items_value(&m.items)),
+            (F_ATTRS, m.attrs.clone()),
+        ];
+        let gloss = first(&m.items, "gls").map(|i| i.text.clone());
+        if let Some(g) = &gloss {
+            fields.push(("gloss", Value::str(g)));
+        }
+        if let Some(ft) = &m.flex_type {
+            fields.push((F_MORPH_TYPE, Value::str(ft)));
+        }
+        if let Some(g) = &m.guid {
+            fields.push((F_GUID, Value::str(g)));
+        }
+        let cf = first(&m.items, "cf").map(|i| i.text.as_str()).unwrap_or(surface);
+        match senses.lookup(cf, gloss.as_deref()) {
+            Link::One(sen) => {
+                fields.push(("sense", Value::str(&sen)));
+                report.senses_linked += 1;
+            }
+            Link::Many => report.links_ambiguous += 1,
+            Link::None => report.links_unmatched += 1,
+        }
+        t.create("morph", "mor", text, fields);
+        report.morphs_created += 1;
+    }
+}
+
+/// Give a phrase already here what the file has and it lacks: its words when it
+/// has none, the morphs of a word no one analysed, a gloss left empty, a
+/// translation. What it has already is never changed; when the file says
+/// otherwise, or a person here took it away, the phrase is reported instead.
+fn fill_phrase(project: &mut Project, text: &str, seg: &str, pos: &str, ph: &Phrase, senses: &SenseIndex, report: &mut ImportReport) -> Result<(), String> {
+    let p = &project.proj;
+    let content = p.field_str(seg, "content")?.unwrap_or_default();
+    let same = |a: &str, b: &str| strip_markers(a.trim()) == strip_markers(b.trim());
+    let mut differs = false;
+    // A sentence nobody had written down yet.
+    let theirs = p.nfc(phrase_content(ph).trim());
+    let written = (content.trim().is_empty() && !theirs.is_empty()).then_some(theirs);
+    let says_here = written.clone().unwrap_or_else(|| content.clone());
+
+    let mut here: Vec<String> = Vec::new();
+    for tok in p.members(seg)? {
+        if !p.is_punct_token(&tok) {
+            here.push(tok);
+        }
+    }
+    let words: Vec<&Word> = ph.words.iter().filter(|w| word_form(w).0 != "punct").collect();
+    let analysed = words.iter().any(|w| !w.morphs.is_empty());
+    let mut all_words = false;
+    let mut morphs: Vec<(String, usize)> = Vec::new();
+    let mut glosses: Vec<(String, String)> = Vec::new();
+    if here.is_empty() {
+        // A list left empty is a person's doing.
+        let cleared = p.field(seg, "tokens")?.is_some();
+        let says = letters(&p.nfc(&words.iter().map(|w| word_form(w).1).collect::<Vec<_>>().join(" ")));
+        all_words = analysed && !cleared && says == letters(&says_here);
+        differs |= !words.is_empty() && says != letters(&says_here);
+    } else if !words.is_empty() {
+        let mut aligned = here.len() == words.len();
+        for (tok, w) in here.iter().zip(&words) {
+            aligned &= p.field_str(tok, "form")?.unwrap_or_default().trim() == p.nfc(word_form(w).1).trim();
+        }
+        differs |= !aligned;
+        for (i, (tok, w)) in here.iter().zip(&words).enumerate().filter(|_| aligned) {
+            let mine = p.members(tok)?;
+            if w.morphs.is_empty() {
+                continue;
+            }
+            if mine.is_empty() {
+                if p.field(tok, "morphs")?.is_some() {
+                    differs = true;
+                } else {
+                    morphs.push((tok.clone(), i));
+                }
+                continue;
+            }
+            let mut surfaces = mine.len() == w.morphs.len();
+            for (m, f) in mine.iter().zip(&w.morphs) {
+                surfaces &= same(&p.field_str(m, "surface")?.unwrap_or_default(), &p.nfc(first(&f.items, "txt").map_or("", |i| i.text.as_str())));
+            }
+            differs |= !surfaces;
+            for (m, f) in mine.iter().zip(&w.morphs).filter(|_| surfaces) {
+                let theirs = p.nfc(first(&f.items, "gls").map_or("", |i| i.text.trim()));
+                let ours = p.field_str(m, "gloss")?.unwrap_or_default();
+                if ours.trim().is_empty() && !theirs.is_empty() {
+                    glosses.push((m.clone(), theirs));
+                } else if !theirs.is_empty() && !same(&ours, &theirs) {
+                    differs = true;
+                }
+            }
+        }
+    }
+
+    let mut translation = None;
+    if let Some(theirs) = first(&ph.items, "gls").map(|i| p.nfc(i.text.trim())).filter(|t| !t.is_empty()) {
+        let ours = crate::languages::translations_of(project, seg)?;
+        if ours.is_empty() {
+            let mut gone = false;
+            for c in p.children_by_ref_with_deleted("parent", seg, "segment")? {
+                gone |= p.is_tombstoned(&c)?;
+            }
+            if gone {
+                differs = true;
+            } else {
+                translation = Some(theirs);
+            }
+        } else if !ours.iter().any(|(_, t)| t.trim() == theirs) {
+            differs = true;
+        }
+    }
+
+    if differs {
+        report.phrases_differ.push(content);
+    }
+    if written.is_none() && !all_words && morphs.is_empty() && glosses.is_empty() && translation.is_none() {
+        return Ok(());
+    }
+    let track = match &translation {
+        Some(_) => {
+            let own = p.field_str(seg, "tier")?.unwrap_or_default();
+            Some(translation_tier(project, &own)?)
+        }
+        None => None,
+    };
+    let mut t = project.intent("import-flextext");
+    if let Some(w) = &written {
+        t.text_edit("segment", seg, text, "content", w)?;
+    }
+    if all_words {
+        create_words(&mut t, text, seg, &ph.words, senses, report);
+    }
+    for (tok, i) in &morphs {
+        create_morphs(&mut t, text, tok, &words[*i].morphs, senses, report);
+    }
+    for (m, g) in &glosses {
+        t.set("morph", m, text, "gloss", Value::str(g))?;
+    }
+    if let (Some(content), Some(tier)) = (&translation, &track) {
+        t.create(
+            "segment",
+            "seg",
+            text,
+            vec![("text", Value::str(text)), ("tier", Value::str(tier)), ("pos", Value::str(pos)), ("parent", Value::str(seg)), ("content", Value::str(content))],
+        );
+    }
+    let res = t.commit()?;
+    report.phrases_filled += 1;
+    report.commits += 1;
+    report.findings += res.findings.len();
+    Ok(())
 }
 
 /// A phrase's own `txt` item if it has one, else its words joined the way
@@ -651,7 +879,6 @@ pub fn export_flextext(project: &Project, text: &str) -> Result<String, String> 
     }
     let tiers = origin_index(project, "tier")?;
     let baseline = tiers.get(TIER_BASELINE);
-    let free_tier = tiers.get(TIER_FREE);
 
     let all = ordered_children(project, "text", text, "segment")?;
     let on_baseline: Vec<String> = all
@@ -662,16 +889,23 @@ pub fn export_flextext(project: &Project, text: &str) -> Result<String, String> 
     let phrases = if baseline.is_some() && !on_baseline.is_empty() {
         on_baseline
     } else {
-        let mut v = Vec::new();
-        for s in &all {
-            if p.field_str(s, "parent")?.is_none() {
-                v.push(s.clone());
-            }
-        }
-        v
+        sentences(project, &all)?
     };
 
     let vern = |items: &[Item]| items.iter().find(|i| i.kind == "txt").map(|i| i.lang.clone());
+    // The language of what was written here: the one the text's FLEx words are
+    // in, else the project's.
+    let mut own = None;
+    for seg in &phrases {
+        for tok in p.members(seg)? {
+            own = own.or(vern(&items_from(field_value(project, &tok, F_ITEMS)?)));
+        }
+        own = own.or(vern(&items_from(field_value(project, seg, F_ITEMS)?)));
+        if own.is_some() {
+            break;
+        }
+    }
+    let own = own.map_or_else(|| crate::languages::vernacular(project), Ok)?;
 
     let mut it = with_attrs(
         XmlNode::new("interlinear-text"),
@@ -684,6 +918,11 @@ pub fn export_flextext(project: &Project, text: &str) -> Result<String, String> 
     ) {
         it.children.push(item_node(&i));
     }
+
+    // Languages FLEx wrote itself: whether it lists them is its own business.
+    let mut flexs: Vec<String> = Vec::new();
+    let mut note_langs = |items: &[Item]| flexs.extend(items.iter().map(|i| i.lang.clone()));
+    note_langs(&items_from(field_value(project, text, F_ITEMS)?));
 
     let mut paragraphs = XmlNode::new("paragraphs");
     let mut current: Option<(i64, XmlNode)> = None;
@@ -710,28 +949,28 @@ pub fn export_flextext(project: &Project, text: &str) -> Result<String, String> 
                 ("end-time-offset", p.field_num(seg, "end")?.map(ms)),
             ],
         );
-        let free = match free_tier {
-            Some(ft) => {
-                let mut f = None;
-                for c in p.children_by_ref("parent", seg, "segment")? {
-                    if p.field_str(&c, "tier")?.as_ref() == Some(ft) {
-                        f = p.field_str(&c, "content")?;
-                    }
-                }
-                f
-            }
-            None => None,
-        };
+        let native = field_value(project, seg, F_ITEMS)?.is_none();
+        let translations = crate::languages::translations_of(project, seg)?;
+        let tag = |l: &Option<String>| l.as_deref().map_or_else(|| "en".to_string(), crate::languages::bcp47);
+        let free = translations.first().map(|(_, t)| t.clone());
+        let free_lang = translations.first().map_or_else(|| "en".to_string(), |(l, _)| tag(l));
         let stored = items_from(field_value(project, seg, F_ITEMS)?);
+        note_langs(&stored);
         let tokens = p.members(seg)?;
         let content = p.field_str(seg, "content")?;
         let items = render_items(
             stored,
             &[
-                Primary { kind: "txt", value: content.clone(), owned: tokens.is_empty(), default_lang: "und" },
-                Primary { kind: "gls", value: free, owned: true, default_lang: "en" },
+                Primary { kind: "txt", value: content.clone(), owned: tokens.is_empty(), default_lang: &own },
+                Primary { kind: "gls", value: free, owned: true, default_lang: &free_lang },
             ],
         );
+        let mut items = items;
+        for (l, t) in translations.iter().skip(1) {
+            if !items.iter().any(|i| i.kind == "gls" && i.lang == tag(l)) {
+                items.push(Item { kind: "gls".into(), lang: tag(l), text: t.clone() });
+            }
+        }
         let items = with_notes(items, &project.segment_notes(seg)?.into_iter().map(|(_, body)| body).collect::<Vec<_>>());
         let (before, after): (Vec<&Item>, Vec<&Item>) = items.iter().partition(|i| i.kind == "segnum");
         for i in before {
@@ -739,7 +978,22 @@ pub fn export_flextext(project: &Project, text: &str) -> Result<String, String> 
         }
 
         let mut words = XmlNode::new("words");
+        let mut forms = Vec::new();
+        let mut punctuated = false;
         for tok in &tokens {
+            forms.push(p.field_str(tok, "form")?.unwrap_or_default());
+            punctuated |= p.is_punct_token(tok);
+        }
+        // wugs keeps a sentence's punctuation in its transcription only; FLEx
+        // builds the sentence from its words, so it needs the marks among them.
+        let marks = if punctuated { None } else { punctuation(content.as_deref().unwrap_or(""), &forms) }.unwrap_or_default();
+        let mark = |i: usize, words: &mut XmlNode| {
+            for m in marks.get(i).into_iter().flatten() {
+                words.children.push(XmlNode::new("word").with_child(item_node(&Item { kind: "punct".into(), lang: own.clone(), text: m.clone() })));
+            }
+        };
+        for (ti, tok) in tokens.iter().enumerate() {
+            mark(ti, &mut words);
             let mut w = with_attrs(
                 XmlNode::new("word"),
                 field_value(project, tok, F_ATTRS)?,
@@ -747,7 +1001,8 @@ pub fn export_flextext(project: &Project, text: &str) -> Result<String, String> 
             );
             let kind = if p.field_str(tok, F_WORD_KIND)?.as_deref() == Some("punct") { "punct" } else { "txt" };
             let stored = items_from(field_value(project, tok, F_ITEMS)?);
-            let lang = vern(&stored).unwrap_or_else(|| "und".into());
+            note_langs(&stored);
+            let lang = vern(&stored).unwrap_or_else(|| own.clone());
             let items = render_items(
                 stored,
                 &[Primary { kind, value: p.field_str(tok, "form")?, owned: true, default_lang: &lang }],
@@ -759,21 +1014,40 @@ pub fn export_flextext(project: &Project, text: &str) -> Result<String, String> 
             let morphs = p.members(tok)?;
             if !morphs.is_empty() {
                 let mut ms_node = XmlNode::new("morphemes");
-                for m in &morphs {
+                let types = morphs.iter().map(|m| p.field_str(m, "type")).collect::<Result<Vec<_>, _>>()?;
+                let root = types.iter().position(|t| matches!(t.as_deref(), None | Some("root")));
+                for (mi, m) in morphs.iter().enumerate() {
                     let flex_type = flex_morph_type(p.field_str(m, "type")?.as_deref(), p.field_str(m, F_MORPH_TYPE)?.as_deref());
+                    let stored = items_from(field_value(project, m, F_ITEMS)?);
+                    note_langs(&stored);
+                    let mut surface = p.field_str(m, "surface")?;
+                    let (flex_type, linked) = if stored.is_empty() {
+                        let flex_type = flex_type.map(|t| match (t.as_str(), root) {
+                            ("clitic", Some(r)) if mi < r => "proclitic".to_string(),
+                            ("clitic", _) => "enclitic".to_string(),
+                            _ => t,
+                        });
+                        surface = surface.map(|s| marked(&s, flex_type.as_deref()));
+                        (flex_type, entry_items(project, m, &lang)?)
+                    } else {
+                        (flex_type, Vec::new())
+                    };
                     let mut mn = with_attrs(
                         XmlNode::new("morph"),
                         field_value(project, m, F_ATTRS)?,
                         &[("type", flex_type), ("guid", p.field_str(m, F_GUID)?)],
                     );
                     for i in render_items(
-                        items_from(field_value(project, m, F_ITEMS)?),
+                        stored,
                         &[
-                            Primary { kind: "txt", value: p.field_str(m, "surface")?, owned: true, default_lang: &lang },
+                            Primary { kind: "txt", value: surface, owned: true, default_lang: &lang },
                             Primary { kind: "gls", value: p.field_str(m, "gloss")?, owned: true, default_lang: "en" },
                         ],
                     ) {
                         mn.children.push(item_node(&i));
+                        if i.kind == "txt" {
+                            mn.children.extend(linked.iter().map(item_node));
+                        }
                     }
                     ms_node.children.push(mn);
                 }
@@ -784,7 +1058,9 @@ pub fn export_flextext(project: &Project, text: &str) -> Result<String, String> 
             }
             words.children.push(w);
         }
-        if !words.children.is_empty() {
+        mark(tokens.len(), &mut words);
+        // FLEx reads `<words>` of every phrase when it asks about a new language.
+        if native || !words.children.is_empty() {
             ph.children.push(words);
         }
         for i in after {
@@ -798,28 +1074,138 @@ pub fn export_flextext(project: &Project, text: &str) -> Result<String, String> 
     }
     it.children.push(paragraphs);
 
-    if let Some(Value::Arr(langs)) = field_value(project, text, F_LANGUAGES)? {
-        if !langs.is_empty() {
-            let mut ln = XmlNode::new("languages");
-            for l in langs {
-                let mut n = XmlNode::new("language");
-                if let Value::Obj(m) = l {
-                    for (k, v) in m {
-                        if let Some(s) = v.as_str() {
-                            n = n.with_attr(&k, s);
-                        }
+    // Every language the file uses, or FLEx cannot look it up.
+    let mut langs: Vec<XmlNode> = Vec::new();
+    if let Some(Value::Arr(stored)) = field_value(project, text, F_LANGUAGES)? {
+        for l in stored {
+            let mut n = XmlNode::new("language");
+            if let Value::Obj(m) = l {
+                for (k, v) in m {
+                    if let Some(s) = v.as_str() {
+                        n = n.with_attr(&k, s);
                     }
                 }
-                ln.children.push(n);
             }
-            it.children.push(ln);
+            langs.push(n);
         }
+    }
+    let mut used = Vec::new();
+    languages_in(&it, &mut used);
+    for (lang, vernacular) in used {
+        let listed = langs.iter().any(|n| n.attr("lang") == Some(&lang));
+        if !listed && !flexs.contains(&lang) {
+            let n = XmlNode::new("language").with_attr("lang", &lang);
+            langs.push(if vernacular { n.with_attr("vernacular", "true") } else { n });
+        }
+    }
+    if !langs.is_empty() {
+        let mut ln = XmlNode::new("languages");
+        ln.children = langs;
+        it.children.push(ln);
     }
     if let Some(Value::Arr(extra)) = field_value(project, text, F_EXTRA)? {
         it.children.extend(extra.iter().filter_map(value_node));
     }
 
     Ok(XmlNode::new("document").with_attr("version", "2").with_child(it).to_xml())
+}
+
+/// A text's sentences when it never came from FLEx: its top-level segments,
+/// without translations, alignments and tracks converted from another, in time
+/// order when all are timed.
+fn sentences(project: &Project, all: &[String]) -> Result<Vec<String>, String> {
+    let p = &project.proj;
+    let (mut top, mut kept) = (Vec::new(), Vec::new());
+    for s in all {
+        if p.field_str(s, "parent")?.is_some() {
+            continue;
+        }
+        top.push(s.clone());
+        let role = crate::languages::tier_role(project, &p.field_str(s, "tier")?.unwrap_or_default())?;
+        if matches!(role.as_deref(), None | Some("transcription")) && p.field_str(s, "x.converted-from")?.is_none() {
+            kept.push((p.field_num(s, "start")?, s.clone()));
+        }
+    }
+    if kept.is_empty() {
+        return Ok(top);
+    }
+    if kept.iter().all(|(t, _)| t.is_some()) {
+        kept.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    }
+    Ok(kept.into_iter().map(|(_, s)| s).collect())
+}
+
+/// The punctuation before each word and after the last, or nothing when the
+/// words are not the transcription's, in order.
+fn punctuation(content: &str, forms: &[String]) -> Option<Vec<Vec<String>>> {
+    let (mut out, mut rest) = (Vec::new(), content);
+    let marks = |s: &str| s.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    if forms.is_empty() {
+        return None;
+    }
+    for f in forms {
+        let at = if f.is_empty() { None } else { rest.find(f.as_str()) }?;
+        if rest[..at].chars().any(char::is_alphanumeric) {
+            return None;
+        }
+        out.push(marks(&rest[..at]));
+        rest = &rest[at + f.len()..];
+    }
+    if rest.chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    out.push(marks(rest));
+    Some(out)
+}
+
+/// A morph's surface with the marker FLEx writes for its type.
+fn marked(surface: &str, flex_type: Option<&str>) -> String {
+    let (before, after) = match flex_type {
+        Some("prefix") => ("", "-"),
+        Some("suffix") => ("-", ""),
+        Some("infix") => ("-", "-"),
+        Some("proclitic") => ("", "="),
+        Some("enclitic") => ("=", ""),
+        _ => ("", ""),
+    };
+    if surface.is_empty() || strip_markers(surface) != surface {
+        return surface.to_string();
+    }
+    format!("{before}{surface}{after}")
+}
+
+/// The entry a morph is linked to, as FLEx finds it: its headword and its
+/// homograph number.
+fn entry_items(project: &Project, morph: &str, lang: &str) -> Result<Vec<Item>, String> {
+    let p = &project.proj;
+    let Some(sense) = p.field_str(morph, "sense")? else { return Ok(Vec::new()) };
+    let Some(lex) = p.field_str(&sense, "lexeme")? else { return Ok(Vec::new()) };
+    if p.is_tombstoned(&sense)? || p.is_tombstoned(&lex)? {
+        return Ok(Vec::new());
+    }
+    let item = |kind: &str, text: String| Item { kind: kind.into(), lang: lang.into(), text };
+    let mut out: Vec<Item> = p.field_str(&lex, "lemma")?.filter(|l| !l.is_empty()).map(|l| item("cf", l)).into_iter().collect();
+    if let Some(n) = p.field_num(&lex, "homograph")?.filter(|n| *n > 0.0) {
+        out.push(item("hn", ms(n)));
+    }
+    Ok(out)
+}
+
+/// Each language of a file's items as first met, and whether a word or a
+/// sentence is written in it.
+fn languages_in(n: &XmlNode, out: &mut Vec<(String, bool)>) {
+    if n.name == "item" {
+        if let Some(lang) = n.attr("lang").filter(|l| !l.is_empty()) {
+            let vernacular = matches!(n.attr("type"), Some("txt" | "punct" | "cf" | "hn"));
+            match out.iter_mut().find(|(l, _)| l == lang) {
+                Some(known) => known.1 |= vernacular,
+                None => out.push((lang.to_string(), vernacular)),
+            }
+        }
+    }
+    for c in &n.children {
+        languages_in(c, out);
+    }
 }
 
 fn ms(n: f64) -> String {

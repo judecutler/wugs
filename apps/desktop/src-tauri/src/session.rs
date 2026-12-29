@@ -525,12 +525,7 @@ pub fn add_translation(session: &mut Session, text_id: &str, tier_id: Option<&st
 /// ELAN file brings back; the corpus tools read them the same way,
 /// `concordance::corpus_tiers`).
 pub(crate) fn tier_role(p: &Project, tier: &str) -> Result<Option<String>, String> {
-    if let Some(role) = p.proj.field_str(tier, "role")? {
-        return Ok(Some(role));
-    }
-    let free = p.proj.field_str(tier, "origin")?.as_deref() == Some(wugs_flex::flextext::TIER_FREE);
-    let association = p.proj.field_str(tier, "kind")?.as_deref() == Some("symbolic-association");
-    Ok((free || association).then(|| "translation".to_string()))
+    wugs_flex::languages::tier_role(p, tier)
 }
 
 /// The translation track paired with `sentences` (a symbolic association
@@ -760,6 +755,31 @@ pub fn edit_segment_content(
         content: p.proj.field_str(segment_id, "content")?.unwrap_or_default(),
         findings: res.findings.iter().map(|f| format!("{}: {}", f.code, f.message)).collect(),
     })
+}
+
+/// What to save when someone typed over `base` in a field another edit may
+/// have changed meanwhile (a sync arriving under their hands): both changes.
+/// With no `base`, what they typed.
+pub fn merge_typed(session: &mut Session, target: &str, field: &str, base: Option<&str>, typed: String) -> Result<String, String> {
+    let Some(base) = base else { return Ok(typed) };
+    let now = project(session)?.proj.field_str(target, field)?.unwrap_or_default();
+    wugs_text::merge_typed(base, &typed, &now)
+}
+
+/// Make a person's edit of a field that holds one value, typed over `base`:
+/// a value another device wrote that arrived since stays open for them to
+/// choose from (`Project::typing_over`).
+pub fn typed_over<T>(session: &mut Session, target: &str, field: &str, base: Option<&str>, edit: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
+    project(session)?.set_typed_over(base.map(|b| (target, field, b)));
+    let out = edit(session);
+    project(session)?.set_typed_over(None);
+    out
+}
+
+/// The field a detail is kept in; `own` are the keys the entity has as fields of its own.
+pub fn detail_field(key: &str, own: &[&str]) -> String {
+    let key = wugs_core::metadata::key_of(key).unwrap_or_default();
+    if own.contains(&key.as_str()) { key } else { format!("meta:{key}") }
 }
 
 pub fn conflict_count(session: &mut Session) -> Result<i64, String> {

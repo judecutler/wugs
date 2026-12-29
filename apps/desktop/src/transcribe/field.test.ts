@@ -216,3 +216,35 @@ test("M4: a failure while leaving lands in the drafts", async () => {
   await ctl.leave();
   assert.deepEqual(ctl.label("s1", "old"), { text: "typed", unsaved: true });
 });
+
+test("each save says what its text was typed over", async () => {
+  const calls: [string, string][] = [];
+  const { ctl } = harness(async (_id, c, base) => (calls.push([c, base]), { content: c === "işte geldi" ? "işte geldi burada" : c }));
+  ctl.show("s1", "geldi");
+  ctl.type("işte geldi");
+  const saving = ctl.commit();
+  ctl.type("işte o geldi");
+  await saving;
+  assert.equal(ctl.value, "işte o geldi", "what was typed on stays");
+  await ctl.commit();
+  assert.deepEqual(calls, [["işte geldi", "geldi"], ["işte o geldi", "işte geldi"]], "the other device's burada is not taken for a deletion");
+});
+
+test("a save begun while an earlier one fails names the text the project still holds", async () => {
+  const calls: [string, string][] = [];
+  let fail = true;
+  const { ctl } = harness(async (_id, c, base) => {
+    calls.push([c, base]);
+    if (fail) {
+      fail = false;
+      throw new Error("busy");
+    }
+    return { content: c };
+  });
+  ctl.show("s1", "a");
+  ctl.type("ab");
+  const first = ctl.commit();
+  ctl.type("abc");
+  await Promise.all([first, ctl.commit()]);
+  assert.deepEqual(calls, [["ab", "a"], ["abc", "a"]]);
+});

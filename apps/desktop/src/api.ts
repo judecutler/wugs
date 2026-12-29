@@ -149,7 +149,8 @@ export const addSegment = (args: {
 export const addTranslation = (args: { textId: string; tierId: string | null; segmentId: string; content: string }) => invoke<string>("add_translation", args);
 
 /** With `expect` (a timeline undo or redo), refused when it no longer holds: the segment was edited since. */
-export const editSegmentContent = (args: { textId: string; segmentId: string; content: string; expect?: SegmentCheck[] }) =>
+/** `base`: what the field said when the person began typing; an edit that arrived meanwhile is kept beside theirs. */
+export const editSegmentContent = (args: { textId: string; segmentId: string; content: string; base?: string; expect?: SegmentCheck[] }) =>
   invoke<EditResult>("edit_segment_content", args);
 
 /** Writes only the edges given. Resolves with the commit's findings (warnings; never a block). `expect` as for editSegmentContent. */
@@ -273,7 +274,7 @@ export const likelyMeanings = (forms: string[]) => invoke<import("./wordtypes/lo
 export const glossBreakAll = (args: { textId: string | null }) => invoke<number>("gloss_break_all", args);
 export const glossApplyType = (args: { form: string; morphs: MorphSpec[] }) => invoke<{ applied: number; texts: number; linked: number }>("gloss_apply_type", args);
 /** `lang` null sets the primary gloss, a tag sets `gloss:<tag>`. */
-export const glossSet = (args: SegmentArgs & { morphId: string; gloss: string; lang: string | null }) => invoke<GlossEdit>("gloss_set", args);
+export const glossSet = (args: SegmentArgs & { morphId: string; gloss: string; lang: string | null; base?: string }) => invoke<GlossEdit>("gloss_set", args);
 /** Add a note to the sentence; retype one (empty deletes it). */
 export const glossAddTopic = (args: SegmentArgs & { name: string }) => invoke<GlossEdit>("gloss_add_topic", args);
 export const glossRemoveTopic = (args: SegmentArgs & { name: string }) => invoke<GlossEdit>("gloss_remove_topic", args);
@@ -281,7 +282,7 @@ export const topicsOverview = () => invoke<import("./topics/logic").Topics>("top
 export const fileUnderTopic = (lines: { textId: string; segmentId: string }[], name: string) => invoke<{ filed: number; already: number }>("file_under_topic", { lines, name });
 export const renameTopic = (from: string, to: string) => invoke<import("./topics/logic").Topics>("rename_topic", { from, to });
 export const glossAddNote = (args: SegmentArgs & { body: string }) => invoke<GlossEdit>("gloss_add_note", args);
-export const glossSetNote = (args: SegmentArgs & { noteId: string; body: string }) => invoke<GlossEdit>("gloss_set_note", args);
+export const glossSetNote = (args: SegmentArgs & { noteId: string; body: string; base?: string }) => invoke<GlossEdit>("gloss_set_note", args);
 export const glossPickSense = (args: SegmentArgs & { morphId: string; senseId: string; gloss: string }) => invoke<GlossEdit>("gloss_pick_sense", args);
 export const glossAddLexeme = (args: SegmentArgs & { morphId: string; lemma: string; gloss: string }) => invoke<GlossEdit>("gloss_add_lexeme", args);
 /** Put a hidden word or morph back into its parent's list. */
@@ -301,7 +302,7 @@ export type SourceRow = {
 };
 /** A recording's peak, loudness, noise floor and clips; null when its audio is not here. */
 export const recordingLevels = (args: { sourceId: string }) => invoke<import("./media/levels").Levels | null>("recording_levels", args);
-export const sourceSetDetail = (args: { source: string; key: string; value: string }) => invoke<SourceRow[]>("source_set_detail", args);
+export const sourceSetDetail = (args: { source: string; key: string; value: string; base?: string }) => invoke<SourceRow[]>("source_set_detail", args);
 
 export type SearchRow = {
   target: string;
@@ -554,15 +555,15 @@ export type LexemeField = "lemma" | "citation" | "pos-of-speech" | "notes" | "et
 export const lexiconList = (args: { query: string }) => invoke<EntryRow[]>("lexicon_list", args);
 export const lexiconEntry = (args: { id: string }) => invoke<EntryView>("lexicon_entry", args);
 export const lexiconAdd = (args: { lemma: string; gloss: string }) => invoke<EntryEdit>("lexicon_add", args);
-export const lexiconSetField = (args: { id: string; field: LexemeField; value: string }) => invoke<EntryEdit>("lexicon_set_field", args);
+export const lexiconSetField = (args: { id: string; field: LexemeField; value: string; base?: string }) => invoke<EntryEdit>("lexicon_set_field", args);
 export const lexiconSetHomograph = (args: { id: string; number: number | null }) => invoke<EntryEdit>("lexicon_set_homograph", args);
 export const lexiconNumberHomographs = (args: { id: string }) => invoke<EntryEdit>("lexicon_number_homographs", args);
 export const lexiconDelete = (args: { id: string }) => invoke<EntryEdit>("lexicon_delete", args);
 export const lexiconMerge = (args: { keep: string; other: string }) => invoke<EntryEdit>("lexicon_merge", args);
 export const lexiconAddSense = (args: { id: string; gloss: string }) => invoke<EntryEdit>("lexicon_add_sense", args);
-export const lexiconSetSenseGloss = (args: { senseId: string; gloss: string; lang: string | null }) =>
+export const lexiconSetSenseGloss = (args: { senseId: string; gloss: string; lang: string | null; base?: string }) =>
   invoke<EntryEdit>("lexicon_set_sense_gloss", args);
-export const lexiconSetSenseText = (args: { senseId: string; field: "definition" | "usage" | "notes"; text: string }) =>
+export const lexiconSetSenseText = (args: { senseId: string; field: "definition" | "usage" | "notes"; text: string; base?: string }) =>
   invoke<EntryEdit>("lexicon_set_sense_text", args);
 // Facsimiles (src-tauri/src/facsimile.rs): a text's page images and where each segment stands on them.
 export const facsimileView = (args: { text: string }) => invoke<import("./facsimile/logic").FacsimileView>("facsimile_view", args);
@@ -577,7 +578,7 @@ export const lexiconClearPicture = (args: { sense: string }) => invoke<EntryEdit
 export const lexiconAddAllomorph = (args: { id: string; form: string }) => invoke<EntryEdit>("lexicon_add_allomorph", args);
 export const lexiconDeleteAllomorph = (args: { id: string; formId: string }) => invoke<EntryEdit>("lexicon_delete_allomorph", args);
 export const lexiconAddPronunciation = (args: { id: string; form: string; segmentId: string | null }) => invoke<EntryEdit>("lexicon_add_pronunciation", args);
-export const lexiconSetPronunciation = (args: { id: string; pronunciationId: string; form: string }) => invoke<EntryEdit>("lexicon_set_pronunciation", args);
+export const lexiconSetPronunciation = (args: { id: string; pronunciationId: string; form: string; base?: string }) => invoke<EntryEdit>("lexicon_set_pronunciation", args);
 export const lexiconPronunciationAudio = (args: { id: string; pronunciationId: string; segmentId: string | null }) =>
   invoke<EntryEdit>("lexicon_pronunciation_audio", args);
 export const lexiconAddRelation = (args: { id: string; relation: string; target: string }) => invoke<EntryEdit>("lexicon_add_relation", args);
@@ -587,7 +588,7 @@ export const lexiconAddExample = (args: { senseId: string; sentence: string; tra
 export const lexiconExampleFrom = (args: { senseId: string; segmentId: string }) => invoke<EntryEdit>("lexicon_example_from", args);
 export const lexiconExampleGaps = () => invoke<{ without: number; fillable: number }>("lexicon_example_gaps");
 export const lexiconExamplesFromTexts = () => invoke<number>("lexicon_examples_from_texts");
-export const lexiconSetExample = (args: { exampleId: string; field: "sentence" | "translation"; text: string }) => invoke<EntryEdit>("lexicon_set_example", args);
+export const lexiconSetExample = (args: { exampleId: string; field: "sentence" | "translation"; text: string; base?: string }) => invoke<EntryEdit>("lexicon_set_example", args);
 export const lexiconDeleteExample = (args: { exampleId: string }) => invoke<EntryEdit>("lexicon_delete_example", args);
 export const lexiconDeleteSense = (args: { senseId: string }) => invoke<EntryEdit>("lexicon_delete_sense", args);
 export const lexiconAssignDomain = (args: { senseId: string; domainId: string }) => invoke<EntryEdit>("lexicon_assign_domain", args);
@@ -601,7 +602,7 @@ export type ParadigmCell = { features: Record<string, string>; forms: ParadigmFo
 export type ParadigmView = { lexeme: string; cells: ParadigmCell[]; others: ParadigmForm[] };
 export type ParadigmEdit = { paradigm: ParadigmView; notes: string[] };
 export const lexiconParadigm = (args: { id: string; axes: ParadigmAxis[] }) => invoke<ParadigmView>("lexicon_paradigm", args);
-export const lexiconFillCell = (args: { id: string; formId: string | null; features: Record<string, string>; surface: string; axes: ParadigmAxis[] }) =>
+export const lexiconFillCell = (args: { id: string; formId: string | null; features: Record<string, string>; surface: string; axes: ParadigmAxis[]; base?: string }) =>
   invoke<ParadigmEdit>("lexicon_fill_cell", args);
 export const lexiconDeleteForm = (args: { id: string; formId: string; axes: ParadigmAxis[] }) => invoke<ParadigmEdit>("lexicon_delete_form", args);
 /** The project's own paradigm templates (settings `paradigm-template:<id>`), by name. */
@@ -739,7 +740,7 @@ export const sealProject = (args: { folder: string; date: string }) => invoke<Se
 /** A text's document metadata and every key the project uses (src-tauri/src/metadata.rs). */
 export const textMetadata = (args: { textId: string }) => invoke<import("./metadata/logic").MetaView>("text_metadata", args);
 /** Set one key of a text's metadata; an empty value clears it. */
-export const setTextMetadata = (args: { textId: string; key: string; value: string }) => invoke<import("./metadata/logic").MetaView>("set_text_metadata", args);
+export const setTextMetadata = (args: { textId: string; key: string; value: string; base?: string }) => invoke<import("./metadata/logic").MetaView>("set_text_metadata", args);
 /** Tagging and parsing (src-tauri/src/morphosyntax.rs): UDPipe's program and model spaCy's Python and pipeline and Stanza's Python and language on this computer, and whether the project allows the web service. */
 export type SpacySetup = { python: string | null; pipeline: string | null; about: string | null };
 export type MorphosyntaxSetup = { local: { program: string | null; model: string | null }; spacy: SpacySetup; stanza: SpacySetup; webOk: boolean };

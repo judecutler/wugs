@@ -81,6 +81,19 @@ pub struct Project {
     validators: Vec<Box<dyn Validator>>,
     relocation: Option<Relocation>,
     caught_up: usize,
+    typed_over: Option<TypedOver>,
+}
+
+/// What a value reads as where a person types over it: text, or a name's full form.
+fn said(v: &Value) -> &str {
+    v.as_str().or_else(|| v.get("full").and_then(Value::as_str)).unwrap_or("")
+}
+
+/// What a field showed when a person began typing over it.
+struct TypedOver {
+    target: String,
+    field: String,
+    shown: String,
 }
 
 /// `cache/` is not the directory `cache/instance.json` recorded: the folder was
@@ -208,6 +221,7 @@ impl Project {
             validators: default_validators(),
             relocation,
             caught_up: 0,
+            typed_over: None,
         };
         if fresh {
             project.replay()?;
@@ -549,6 +563,23 @@ impl Project {
         s.bind_text(2, reason)?;
         s.step()?;
         Ok(())
+    }
+
+    /// Run a person's edit of one field, knowing what the field showed (`shown`) when they
+    /// began typing. A value another device wrote that arrived since was
+    /// never in front of them, so the edit leaves it open: a conflict to
+    /// choose from, not a value settled unseen (DATA-MODEL §2.2).
+    pub fn typing_over<T>(&mut self, target: &str, field: &str, shown: &str, edit: impl FnOnce(&mut Self) -> T) -> T {
+        self.set_typed_over(Some((target, field, shown)));
+        let out = edit(self);
+        self.set_typed_over(None);
+        out
+    }
+
+    /// [`Self::typing_over`] for a caller that cannot hand its edit over as
+    /// one closure: set, make the edit, clear.
+    pub fn set_typed_over(&mut self, typed: Option<(&str, &str, &str)>) {
+        self.typed_over = typed.map(|(target, field, shown)| TypedOver { target: target.into(), field: field.into(), shown: shown.into() });
     }
 
     pub fn device(&self) -> &str {
@@ -904,7 +935,19 @@ impl<'a> Txn<'a> {
             Some(o) => (Some(o.hlc.clone()), vec![o.hlc.clone()]),
             None => {
                 let proj = &self.project.proj;
-                let base = proj.field(target, field)?.map(|(_, hlc)| hlc);
+                let now = proj.field(target, field)?;
+                if let Some(t) = self.project.typed_over.as_ref().filter(|t| resolving && t.target == target && t.field == field) {
+                    let theirs = now.as_ref().is_some_and(|(v, hlc)| said(v) != t.shown && !hlc.ends_with(self.project.device()));
+                    if theirs {
+                        // Another device's value arrived while the person typed:
+                        // they never saw it, so this write does not settle it.
+                        let seen = proj.version_shown(target, field, &t.shown)?;
+                        op.base = seen.clone();
+                        op.set_heads(seen.into_iter().collect());
+                        return Ok(());
+                    }
+                }
+                let base = now.map(|(_, hlc)| hlc);
                 let heads = if resolving { proj.heads(target, field)? } else { base.iter().cloned().collect() };
                 (base, heads)
             }
@@ -2865,6 +2908,44 @@ mod tests {
         alice.ingest(bob_new).unwrap();
         assert_eq!(alice.proj.count("conflicts").unwrap(), 1);
         ((root_a, root_b), alice, txt, morphs[1].clone())
+    }
+
+    /// Bob's gloss lands while Alice types hers over the one she saw.
+    #[test]
+    fn a_value_that_arrived_under_a_persons_typing_is_left_for_them_to_choose() {
+        let (ra, mut alice) = temp_project("prs_Alice");
+        let (rb, mut bob) = temp_project("prs_Bob");
+        let txt = alice.create_text("T").unwrap();
+        let seg = alice.add_segment(&txt, "tir_utt", 0, None, None, "wugs").unwrap().0;
+        let toks = alice.tokenize(&txt, &seg, &["wugs"]).unwrap().0;
+        let m = alice.split_morph(&txt, &toks[0], &[("wug", "root"), ("s", "suffix")]).unwrap().0.remove(1);
+        alice.set_gloss(&txt, &m, "PLR", None).unwrap();
+        bob.ingest(alice.log.read_all().unwrap().ops).unwrap();
+        bob.set_gloss(&txt, &m, "PLU", None).unwrap();
+        bob.set_gloss(&txt, &m, "PLURAL", None).unwrap();
+        let news = |from: &Project| -> Vec<Op> { from.log.read_all().unwrap().ops.into_iter().filter(|o| o.device == from.device()).collect() };
+        alice.ingest(news(&bob)).unwrap();
+        assert_eq!(alice.proj.count("conflicts").unwrap(), 0);
+        alice.typing_over(&m, "gloss", "PLR", |p| p.set_gloss(&txt, &m, "PL", None)).unwrap();
+        bob.ingest(news(&alice)).unwrap();
+        for p in [&alice, &bob] {
+            assert_eq!(p.proj.field_str(&m, "gloss").unwrap().as_deref(), Some("PL"));
+            assert_eq!(p.proj.count("conflicts").unwrap(), 1, "PLURAL is still there to choose");
+        }
+        // Her own newer value is not someone else's, and a value she saw is settled.
+        alice.typing_over(&m, "gloss", "PLR", |p| p.set_gloss(&txt, &m, "PL.N", None)).unwrap();
+        assert_eq!(alice.proj.count("conflicts").unwrap(), 0);
+        bob.ingest(news(&alice)).unwrap();
+        bob.set_gloss(&txt, &m, "", None).unwrap();
+        alice.ingest(news(&bob)).unwrap();
+        alice.typing_over(&m, "gloss", "", |p| p.set_gloss(&txt, &m, "PL", None)).unwrap();
+        assert_eq!(alice.proj.count("conflicts").unwrap(), 0, "an emptied gloss she saw empty");
+        // Replayed from the log, the same.
+        bob.ingest(news(&alice)).unwrap();
+        assert_eq!(bob.proj.count("conflicts").unwrap(), 0);
+        for r in [ra, rb] {
+            let _ = std::fs::remove_dir_all(r);
+        }
     }
 
     #[test]

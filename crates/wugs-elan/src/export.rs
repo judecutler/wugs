@@ -60,7 +60,7 @@ pub fn export_eaf_with_media(project: &Project, text: &str, media: Option<Media>
             end: p.field_num(&id, "end")?,
             parent: p.field_str(&id, "parent")?,
             content: p.field_str(&id, "content")?.unwrap_or_default(),
-            origin: p.field_str(&id, F_ORIGIN)?,
+            origin: p.field_str(&id, F_ORIGIN)?.filter(|o| is_annotation_id(o)),
             id,
         });
     }
@@ -83,7 +83,8 @@ pub fn export_eaf_with_media(project: &Project, text: &str, media: Option<Media>
         tiers.push(Tier {
             name: p.field_str(&id, "name")?.unwrap_or_else(|| id.clone()),
             kind: p.field_str(&id, "kind")?.unwrap_or_else(|| KIND_ALIGNED.into()),
-            origin: p.field_str(&id, F_ORIGIN)?,
+            // Only an ELAN file's own tier has a name there to go back to; other origins are wugs's own keys.
+            origin: if p.field_str(&id, F_TIER_TEXT)?.is_some() { p.field_str(&id, F_ORIGIN)? } else { None },
             lt_ref: p.field_str(&id, F_LING_TYPE)?,
             constraints: p.field_str(&id, F_CONSTRAINTS)?,
             participant: p.field_str(&id, F_PARTICIPANT)?,
@@ -299,6 +300,11 @@ pub fn export_eaf_with_media(project: &Project, text: &str, media: Option<Media>
     header = header.with_child(XmlNode::new("PROPERTY").with_attr("NAME", PROP_TEXT).with_text(text));
     if let Some(title) = p.field_str(text, "title")? {
         header = header.with_child(XmlNode::new("PROPERTY").with_attr("NAME", PROP_TITLE).with_text(&title));
+    }
+
+    let which: Vec<String> = segs.iter().map(|s| format!("{} {} {}", ann_eaf[s.id.as_str()], s.id, state(s.start, s.end, &s.content))).collect();
+    if !which.is_empty() {
+        header = header.with_child(XmlNode::new("PROPERTY").with_attr("NAME", PROP_SEGMENTS).with_text(&which.join("; ")));
     }
 
     let mut doc = XmlNode::new("ANNOTATION_DOCUMENT")

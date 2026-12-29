@@ -5,7 +5,8 @@
 // store's copy until the store catches up.
 import { needsCommit } from "./logic.ts";
 
-export type EditFn = (segmentId: string, content: string) => Promise<{ content: string }>;
+/** `base` is what the field said when the person began typing. */
+export type EditFn = (segmentId: string, content: string, base: string) => Promise<{ content: string }>;
 
 export type FieldOptions = {
   edit: EditFn;
@@ -27,6 +28,10 @@ export function createFieldController(opts: FieldOptions) {
   const written = new Map<string, string>();
   /** The newest commit per segment; an older one settling late must not undo it. */
   const newest = new Map<string, number>();
+  /** The save under way per segment: true once it was written. The next one waits, to know what its text was typed over. */
+  const saving = new Map<string, Promise<boolean>>();
+  /** After a failed save: the text the project still holds under what was typed. */
+  const lastSaved = new Map<string, string>();
   let seq = 0;
 
   /** The segment's text as this device knows it: what it wrote if the store has not caught up. */
@@ -47,17 +52,27 @@ export function createFieldController(opts: FieldOptions) {
     newest.set(id, mine);
     base = content;
     written.set(id, content);
+    const earlier = saving.get(id);
+    let typedOver = previousBase;
+    let done!: (saved: boolean) => void;
+    saving.set(id, new Promise((r) => (done = r)));
     try {
-      const result = await opts.edit(id, content);
+      if (earlier !== undefined && !(await earlier)) typedOver = lastSaved.get(id) ?? previousBase;
+      const result = await opts.edit(id, content, typedOver);
+      lastSaved.delete(id);
+      done(true);
       if (newest.get(id) === mine) {
         written.set(id, result.content);
         drafts.delete(id);
         if (segmentId === id && base === content) {
-          if (value === content) value = result.content;
-          base = result.content;
+          // Typed on since: the field still stands on what was sent, so a
+          // later save keeps what another device's edit folded in here.
+          if (value === content) base = value = result.content;
         }
       }
     } catch (e) {
+      lastSaved.set(id, typedOver);
+      done(false);
       if (newest.get(id) === mine) {
         drafts.set(id, content);
         if (previousWritten === undefined) written.delete(id);
