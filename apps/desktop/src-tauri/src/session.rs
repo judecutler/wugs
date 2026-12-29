@@ -766,6 +766,16 @@ pub fn merge_typed(session: &mut Session, target: &str, field: &str, base: Optio
     wugs_text::merge_typed(base, &typed, &now)
 }
 
+/// Make a person's edit of a field that holds one value, typed over `base`:
+/// a value another device wrote that arrived since stays open for them to
+/// choose from (`Project::typing_over`).
+pub fn typed_over<T>(session: &mut Session, target: &str, field: &str, base: Option<&str>, edit: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
+    project(session)?.set_typed_over(base.map(|b| (target, field, b)));
+    let out = edit(session);
+    project(session)?.set_typed_over(None);
+    out
+}
+
 pub fn conflict_count(session: &mut Session) -> Result<i64, String> {
     project(session)?.proj.open_conflict_count()
 }

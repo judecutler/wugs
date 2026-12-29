@@ -600,7 +600,7 @@ export const lexiconPanel: PanelDef = {
       }
       const e = entry;
       const lang = normalizeLangTag(localStorage.getItem(LANG_KEY) ?? "");
-      const setField = (field: LexemeField) => (v: string) => run(() => lexiconSetField({ id: e.id, field, value: v }), true);
+      const setField = (field: LexemeField) => (v: string, base: string) => run(() => lexiconSetField({ id: e.id, field, value: v, base }), true);
       const homograph = cell(`hom:${e.id}`, e.homograph === null ? "" : String(e.homograph), "Homograph number", async (v) => {
         const parsed = parseHomograph(v);
         if (!parsed.ok) {
@@ -739,7 +739,7 @@ export const lexiconPanel: PanelDef = {
         return h(
           "span",
           { className: "lx-pron" },
-          cell(`prn:${x.id}`, x.form, "Pronunciation", (v) => run(() => lexiconSetPronunciation({ id: e.id, pronunciationId: x.id, form: v })), {
+          cell(`prn:${x.id}`, x.form, "Pronunciation", (v, base) => run(() => lexiconSetPronunciation({ id: e.id, pronunciationId: x.id, form: v, base })), {
             placeholder: audio === null ? "" : "how it is written",
             size: 12,
           }),
@@ -1088,15 +1088,15 @@ export const lexiconPanel: PanelDef = {
     function senseBlock(e: EntryView, s: SenseView, i: number, lang: string | null) {
       const glossRow = row(
         e.senses.length > 1 ? `Sense ${i + 1}` : "Gloss",
-        cell(`gl:${s.id}`, s.gloss, "Gloss", (v) => run(() => lexiconSetSenseGloss({ senseId: s.id, gloss: v, lang: null }), true)),
+        cell(`gl:${s.id}`, s.gloss, "Gloss", (v, base) => run(() => lexiconSetSenseGloss({ senseId: s.id, gloss: v, lang: null, base }), true)),
       );
       const second =
         lang === null
           ? null
           : row(
               lang,
-              cell(`gl:${s.id}:${lang}`, s.glossesByLang[lang] ?? "", `Gloss (${lang})`, (v) =>
-                run(() => lexiconSetSenseGloss({ senseId: s.id, gloss: v, lang })),
+              cell(`gl:${s.id}:${lang}`, s.glossesByLang[lang] ?? "", `Gloss (${lang})`, (v, base) =>
+                run(() => lexiconSetSenseGloss({ senseId: s.id, gloss: v, lang, base })),
               ),
             );
       const others = Object.entries(s.glossesByLang).filter(([tag]) => tag !== lang);

@@ -1443,8 +1443,11 @@ fn gloss_apply_all(s: State<SessionThread>, text_id: String, segment_id: String,
 }
 
 #[tauri::command(async)]
-fn gloss_set(s: State<SessionThread>, text_id: String, segment_id: String, morph_id: String, gloss: String, lang: Option<String>) -> Result<GlossEdit, String> {
-    s.run(move |s| gloss::gloss_set(s, &text_id, &segment_id, &morph_id, &gloss, lang.as_deref()))
+fn gloss_set(s: State<SessionThread>, text_id: String, segment_id: String, morph_id: String, gloss: String, lang: Option<String>, base: Option<String>) -> Result<GlossEdit, String> {
+    s.run(move |s| {
+        let field = lang.as_ref().map_or("gloss".to_string(), |l| format!("gloss:{}", l.to_ascii_lowercase()));
+        session::typed_over(s, &morph_id, &field, base.as_deref(), |s| gloss::gloss_set(s, &text_id, &segment_id, &morph_id, &gloss, lang.as_deref()))
+    })
 }
 
 #[tauri::command(async)]
@@ -1586,6 +1589,9 @@ fn field_session_add(s: State<SessionThread>, date: String) -> Result<field_sess
 #[tauri::command(async)]
 fn field_session_set(s: State<SessionThread>, session: String, field: String, value: String, base: Option<String>) -> Result<field_sessions::SessionsView, String> {
     s.run(move |s| {
+        if field != "notes" {
+            return session::typed_over(s, &session, &field, base.as_deref(), |s| field_sessions::set(s, &session, &field, &value));
+        }
         let value = session::merge_typed(s, &session, &field, base.as_deref(), value)?;
         field_sessions::set(s, &session, &field, &value)
     })
@@ -1649,6 +1655,9 @@ fn lexicon_add(s: State<SessionThread>, lemma: String, gloss: String) -> Result<
 #[tauri::command(async)]
 fn lexicon_set_field(s: State<SessionThread>, id: String, field: String, value: String, base: Option<String>) -> Result<lexicon::EntryEdit, String> {
     s.run(move |s| {
+        if !matches!(field.as_str(), "notes" | "etymology") {
+            return session::typed_over(s, &id, &field, base.as_deref(), |s| lexicon::lexicon_set_field(s, &id, &field, &value));
+        }
         let value = session::merge_typed(s, &id, &field, base.as_deref(), value)?;
         lexicon::lexicon_set_field(s, &id, &field, &value)
     })
@@ -1681,8 +1690,11 @@ fn lexicon_add_sense(s: State<SessionThread>, id: String, gloss: String) -> Resu
 }
 
 #[tauri::command(async)]
-fn lexicon_set_sense_gloss(s: State<SessionThread>, sense_id: String, gloss: String, lang: Option<String>) -> Result<lexicon::EntryEdit, String> {
-    s.run(move |s| lexicon::lexicon_set_sense_gloss(s, &sense_id, &gloss, lang.as_deref()))
+fn lexicon_set_sense_gloss(s: State<SessionThread>, sense_id: String, gloss: String, lang: Option<String>, base: Option<String>) -> Result<lexicon::EntryEdit, String> {
+    s.run(move |s| {
+        let field = lang.as_ref().map_or("gloss".to_string(), |l| format!("gloss:{}", l.to_ascii_lowercase()));
+        session::typed_over(s, &sense_id, &field, base.as_deref(), |s| lexicon::lexicon_set_sense_gloss(s, &sense_id, &gloss, lang.as_deref()))
+    })
 }
 
 #[tauri::command(async)]
@@ -1743,8 +1755,8 @@ fn lexicon_add_pronunciation(s: State<SessionThread>, id: String, form: String, 
 }
 
 #[tauri::command(async)]
-fn lexicon_set_pronunciation(s: State<SessionThread>, id: String, pronunciation_id: String, form: String) -> Result<lexicon::EntryEdit, String> {
-    s.run(move |s| lexicon::lexicon_set_pronunciation(s, &id, &pronunciation_id, &form))
+fn lexicon_set_pronunciation(s: State<SessionThread>, id: String, pronunciation_id: String, form: String, base: Option<String>) -> Result<lexicon::EntryEdit, String> {
+    s.run(move |s| session::typed_over(s, &pronunciation_id, "form", base.as_deref(), |s| lexicon::lexicon_set_pronunciation(s, &id, &pronunciation_id, &form)))
 }
 
 #[tauri::command(async)]

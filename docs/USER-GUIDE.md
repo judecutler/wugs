@@ -1865,7 +1865,7 @@ If a computer is lost or stolen, click **Mark lost…** beside it on another com
 
 ### Settle conflicts
 
-Words typed into the same sentence, note or definition on two devices are put together, also when a sync arrives while you are still typing. When two people change the same thing in any other way before they sync, wugs keeps both versions and shows one. The top bar shows how many conflicts are open; click that count to open the **Conflicts** panel, which lists them.
+Words typed into the same sentence, note or definition on two devices are put together, also when a sync arrives while you are still typing. When two people change the same thing in any other way before they sync, wugs keeps both versions and shows one; that includes a value that arrives while you are typing over the old one. The top bar shows how many conflicts are open; click that count to open the **Conflicts** panel, which lists them.
 
 Each card says what changed, where it is, and every version with its device and time. "shown now" marks the version the project shows.
 

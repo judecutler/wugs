@@ -66,7 +66,7 @@ export const sessionsPanel: PanelDef = {
       if (name === "date") input.type = "date";
       if (name === "method") input.setAttribute("list", "ss-methods");
       const save = () => {
-        if (input.value.trim() !== s[name]) void act("field_session_set", { session: s.id, field: name, value: input.value });
+        if (input.value.trim() !== s[name]) void act("field_session_set", { session: s.id, field: name, value: input.value, base: s[name] });
       };
       input.onchange = save;
       input.onkeydown = (e) => {

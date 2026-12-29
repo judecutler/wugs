@@ -274,7 +274,7 @@ export const likelyMeanings = (forms: string[]) => invoke<import("./wordtypes/lo
 export const glossBreakAll = (args: { textId: string | null }) => invoke<number>("gloss_break_all", args);
 export const glossApplyType = (args: { form: string; morphs: MorphSpec[] }) => invoke<{ applied: number; texts: number; linked: number }>("gloss_apply_type", args);
 /** `lang` null sets the primary gloss, a tag sets `gloss:<tag>`. */
-export const glossSet = (args: SegmentArgs & { morphId: string; gloss: string; lang: string | null }) => invoke<GlossEdit>("gloss_set", args);
+export const glossSet = (args: SegmentArgs & { morphId: string; gloss: string; lang: string | null; base?: string }) => invoke<GlossEdit>("gloss_set", args);
 /** Add a note to the sentence; retype one (empty deletes it). */
 export const glossAddTopic = (args: SegmentArgs & { name: string }) => invoke<GlossEdit>("gloss_add_topic", args);
 export const glossRemoveTopic = (args: SegmentArgs & { name: string }) => invoke<GlossEdit>("gloss_remove_topic", args);
@@ -561,7 +561,7 @@ export const lexiconNumberHomographs = (args: { id: string }) => invoke<EntryEdi
 export const lexiconDelete = (args: { id: string }) => invoke<EntryEdit>("lexicon_delete", args);
 export const lexiconMerge = (args: { keep: string; other: string }) => invoke<EntryEdit>("lexicon_merge", args);
 export const lexiconAddSense = (args: { id: string; gloss: string }) => invoke<EntryEdit>("lexicon_add_sense", args);
-export const lexiconSetSenseGloss = (args: { senseId: string; gloss: string; lang: string | null }) =>
+export const lexiconSetSenseGloss = (args: { senseId: string; gloss: string; lang: string | null; base?: string }) =>
   invoke<EntryEdit>("lexicon_set_sense_gloss", args);
 export const lexiconSetSenseText = (args: { senseId: string; field: "definition" | "usage" | "notes"; text: string; base?: string }) =>
   invoke<EntryEdit>("lexicon_set_sense_text", args);
@@ -578,7 +578,7 @@ export const lexiconClearPicture = (args: { sense: string }) => invoke<EntryEdit
 export const lexiconAddAllomorph = (args: { id: string; form: string }) => invoke<EntryEdit>("lexicon_add_allomorph", args);
 export const lexiconDeleteAllomorph = (args: { id: string; formId: string }) => invoke<EntryEdit>("lexicon_delete_allomorph", args);
 export const lexiconAddPronunciation = (args: { id: string; form: string; segmentId: string | null }) => invoke<EntryEdit>("lexicon_add_pronunciation", args);
-export const lexiconSetPronunciation = (args: { id: string; pronunciationId: string; form: string }) => invoke<EntryEdit>("lexicon_set_pronunciation", args);
+export const lexiconSetPronunciation = (args: { id: string; pronunciationId: string; form: string; base?: string }) => invoke<EntryEdit>("lexicon_set_pronunciation", args);
 export const lexiconPronunciationAudio = (args: { id: string; pronunciationId: string; segmentId: string | null }) =>
   invoke<EntryEdit>("lexicon_pronunciation_audio", args);
 export const lexiconAddRelation = (args: { id: string; relation: string; target: string }) => invoke<EntryEdit>("lexicon_add_relation", args);

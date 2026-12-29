@@ -289,6 +289,15 @@ def two_devices_pair_work_apart_and_agree(app, files):
         counts = [x.run("return await api.conflictCount();") for x in (app, desk)]
         check(counts == [0, 0], counts)
 
+        # The same with a gloss, which holds one value: what arrived under Ben's typing is his to choose, not gone.
+        has = first.replace("startsWith('köpekler')", "includes('köpekler')")
+        desk.run("await store.refreshAll();" + has + "store.selectSegment({ textId: T.id, tierId: s.tier, segmentId: s.id }); const p = await show('gloss'); const f = await until(() => p.querySelector('.gl-cell input'), 'the gloss cell'); f.focus(); type(f, 'canine');")
+        app.run(has + "const v = await api.glossGet(at); await api.glossSet({ ...at, morphId: v.words.flatMap((w) => w.morphs)[0].id, gloss: 'wolf', lang: null });")
+        desk.run("await api.syncNow({ addr: '127.0.0.1:' + args[0] }); await store.refreshAll(); await wait(500); const f = document.querySelector('.panel-gloss .gl-cell input'); if (f.value !== 'canine') throw new Error('the draft went: ' + f.value); f.focus(); f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); await wait(500);", port)
+        desk.run(sync, port)
+        said = [x.run(has + "return [await api.conflictCount(), (await api.glossGet(at)).words.flatMap((w) => w.morphs)[0].gloss];") for x in (app, desk)]
+        check(said == [[1, "canine"]] * 2, said)
+
         # A lost device is turned away.
         app.run("const d = await show('devices'); await press(d, 'Mark lost…'); await press(d, 'Mark lost'); await until(() => [...d.querySelectorAll('.badge')].some((b) => b.textContent === 'lost'), 'the mark');")
         app.run(first + "await api.setTextMetadata({ textId: T.id, key: 'place', value: 'Ankara' });")

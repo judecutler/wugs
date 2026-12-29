@@ -271,8 +271,10 @@ export const glossPanel: PanelDef = {
       }
       if (sent.get(id) === draft) return queue;
       sent.set(id, draft);
-      return run(() => glossSet({ ...at, morphId: m.id, gloss: draft, lang: language }), () => {
+      // Read when its turn comes: the save before it may have changed what the cell stands on.
+      return run(() => glossSet({ ...at, morphId: m.id, gloss: draft, lang: language, base: bases.get(id) ?? stored }), () => {
         if (drafts.get(id) === draft) drafts.delete(id);
+        else bases.set(id, draft);
       }).finally(() => sent.delete(id));
     }
 
@@ -452,7 +454,7 @@ export const glossPanel: PanelDef = {
       }
 
       input.oninput = () => {
-        drafts.set(id, input.value);
+        begin(id, stored, input.value);
         repaint(input.value);
         if (language === null) {
           void openMenu(m, input, host);

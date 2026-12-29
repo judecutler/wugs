@@ -888,6 +888,25 @@ impl Projection {
         Ok(out)
     }
 
+    /// The version of a field someone who saw `shown` was looking at, when
+    /// the winner is not it: an open version that says so, else the newest
+    /// version another write has named. None when the field was empty.
+    pub fn version_shown(&self, target: &str, field: &str, shown: &str) -> Result<Option<String>, String> {
+        for sql in [
+            "SELECT hlc FROM field_heads WHERE target=?1 AND field=?2 AND value=?3 ORDER BY hlc DESC LIMIT 1",
+            "SELECT hlc FROM field_refs WHERE target=?1 AND field=?2 AND ?3=?3 ORDER BY hlc DESC LIMIT 1",
+        ] {
+            let mut s = self.db.prepare(sql)?;
+            s.bind_text(1, target)?;
+            s.bind_text(2, field)?;
+            s.bind_text(3, &Value::str(shown).to_json())?;
+            if s.step()? {
+                return Ok(Some(s.col_text(0)));
+            }
+        }
+        Ok(None)
+    }
+
     /// The op ids of a field's open versions: its winner, then every other
     /// write no held write names (§5.3).
     pub fn open_version_ops(&self, target: &str, field: &str) -> Result<Vec<String>, String> {
