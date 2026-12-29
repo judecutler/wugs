@@ -525,12 +525,7 @@ pub fn add_translation(session: &mut Session, text_id: &str, tier_id: Option<&st
 /// ELAN file brings back; the corpus tools read them the same way,
 /// `concordance::corpus_tiers`).
 pub(crate) fn tier_role(p: &Project, tier: &str) -> Result<Option<String>, String> {
-    if let Some(role) = p.proj.field_str(tier, "role")? {
-        return Ok(Some(role));
-    }
-    let free = p.proj.field_str(tier, "origin")?.as_deref() == Some(wugs_flex::flextext::TIER_FREE);
-    let association = p.proj.field_str(tier, "kind")?.as_deref() == Some("symbolic-association");
-    Ok((free || association).then(|| "translation".to_string()))
+    wugs_flex::languages::tier_role(p, tier)
 }
 
 /// The translation track paired with `sentences` (a symbolic association

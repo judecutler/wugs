@@ -452,6 +452,13 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
                     r.links_unmatched
                 ));
             }
+            if r.phrases_filled > 0 {
+                lines.push(format!("{} got what the file adds to them: words, glosses or a translation that were missing here.", plural(r.phrases_filled, "phrase", "phrases")));
+            }
+            if let Some(first) = r.phrases_differ.first() {
+                let (n, first) = (r.phrases_differ.len(), first.chars().take(60).collect::<String>());
+                lines.push(format!("{} not the same in the file, and {} as here (the first: «{first}»).", plural(n, "phrase is", "phrases are"), if n == 1 { "stays" } else { "stay" }));
+            }
             lines.extend(not_carried(&r.not_carried.0));
             (r.texts.first().cloned(), false)
         }
@@ -476,6 +483,13 @@ pub fn import_file_named(s: &mut Session, path: &str, file_name: &str) -> Result
                 plural(r.senses_created, "sense", "senses"),
                 plural(r.entries_skipped, "entry was", "entries were")
             ));
+            if r.entries_filled > 0 {
+                lines.push(format!("{} got what the file adds to them: senses, glosses, categories or examples that were missing here.", plural(r.entries_filled, "entry", "entries")));
+            }
+            if let Some(first) = r.entries_differ.first() {
+                let n = r.entries_differ.len();
+                lines.push(format!("{} not the same in the file, and {} as here (the first: «{first}»).", plural(n, "entry is", "entries are"), if n == 1 { "stays" } else { "stay" }));
+            }
             if r.pronunciations_created > 0 || r.examples_created > 0 || r.relations_created > 0 {
                 let parts: Vec<String> = [
                     (r.pronunciations_created > 0).then(|| plural(r.pronunciations_created, "pronunciation", "pronunciations")),
@@ -1316,47 +1330,7 @@ pub(crate) fn one_track(p: &wugs_core::Project, text_id: &str, notes: &mut Vec<S
 /// A sentence's translations: segments naming it as `parent` on a
 /// translation track, with the track's language when it has one.
 pub(crate) fn translations_of(p: &wugs_core::Project, segment: &str) -> Result<Vec<(Option<String>, String)>, String> {
-    let mut out = Vec::new();
-    for child in p.proj.children_by_ref("parent", segment, "segment")? {
-        if p.proj.is_tombstoned(&child)? {
-            continue;
-        }
-        let tier = p.proj.field_str(&child, "tier")?.unwrap_or_default();
-        if session::tier_role(p, &tier)?.as_deref() != Some("translation") {
-            continue;
-        }
-        let content = p.proj.field_str(&child, "content")?.unwrap_or_default();
-        if !content.trim().is_empty() {
-            out.push((p.proj.field_text(&tier, "language")?, content));
-        }
-    }
-    if out.is_empty() {
-        // A timed sentence with no paired translation: the translation
-        // segment overlapping it most on a time-aligned translation track
-        // (ELAN's shape, and the tutorial's), as CLDF's examples pair them.
-        let (Some(start), Some(end)) = (p.proj.field_num(segment, "start")?, p.proj.field_num(segment, "end")?) else { return Ok(out) };
-        let Some(text) = p.proj.field_str(segment, "text")? else { return Ok(out) };
-        let mut best: Option<(f64, String, String)> = None;
-        for other in p.proj.ordered_children("text", &text, "segment")? {
-            if other == segment || p.proj.is_tombstoned(&other)? || p.proj.field_str(&other, "parent")?.is_some() {
-                continue;
-            }
-            let tier = p.proj.field_str(&other, "tier")?.unwrap_or_default();
-            if session::tier_role(p, &tier)?.as_deref() != Some("translation") {
-                continue;
-            }
-            let (Some(a), Some(b)) = (p.proj.field_num(&other, "start")?, p.proj.field_num(&other, "end")?) else { continue };
-            let overlap = end.min(b) - start.max(a);
-            let content = p.proj.field_str(&other, "content")?.unwrap_or_default();
-            if overlap > 0.0 && !content.trim().is_empty() && best.as_ref().is_none_or(|(o, _, _)| overlap > *o) {
-                best = Some((overlap, tier, content));
-            }
-        }
-        if let Some((_, tier, content)) = best {
-            out.push((p.proj.field_text(&tier, "language")?, content));
-        }
-    }
-    Ok(out)
+    wugs_flex::languages::translations_of(p, segment)
 }
 
 /// Save a document the app built (a text's interlinear examples as LaTeX,

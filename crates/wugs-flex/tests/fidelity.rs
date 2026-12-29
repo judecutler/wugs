@@ -782,3 +782,194 @@ fn lift_borrowed_etymology_is_the_entrys_loan_source() {
     assert!(!out.contains("source=\"Dutch\"") && !out.contains("source=\"Malay\""), "{out}");
     fs::remove_dir_all(root).ok();
 }
+
+/// A text made in wugs, as FLEx needs it: every language listed, the
+/// translation, the punctuation and the lexicon links. Then glossed "in FLEx"
+/// and brought back.
+#[test]
+fn a_text_from_wugs_goes_to_flex_and_comes_back_glossed() {
+    use wugs_model::Value;
+    let (root, mut p) = temp_project();
+    p.set_project_language("Turkish", "nucl1301", "tur").unwrap();
+    let utt = p.add_tier("utterance", "time-aligned", Some("transcription"), None).unwrap().0;
+    let tr = p.add_translation_tier("translation", &utt).unwrap().0;
+    p.set_tier_details(&tr, "translation", "deu").unwrap();
+    let timed = p.add_tier("English", "time-aligned", Some("translation"), None).unwrap().0;
+    let txt = p.create_text("Köpekler").unwrap();
+    let a = p.add_segment(&txt, &utt, 0, Some(0.0), Some(1000.0), "Köpekler, geldi!").unwrap().0;
+    let b = p.add_segment(&txt, &utt, 1, Some(1000.0), Some(2000.0), "Ali geldi.").unwrap().0;
+    let c = p.add_segment(&txt, &utt, 2, Some(2000.0), Some(3000.0), "Evet.").unwrap().0;
+    p.add_translation(&txt, &tr, &a, 0, "Die Hunde kamen!").unwrap();
+    p.add_segment(&txt, &timed, 9, Some(1000.0), Some(1900.0), "Ali came.").unwrap();
+    let toks = p.tokenize(&txt, &a, &["Köpekler", "geldi"]).unwrap().0;
+    p.tokenize(&txt, &b, &["Ali", "geldi"]).unwrap();
+    let sen = p.add_lexeme("köpek", "dog").unwrap().0 .1;
+    let mut t = p.intent("test");
+    t.create("morph", "mor", &txt, vec![("token", Value::str(&toks[0])), ("pos", Value::str("a0")), ("surface", Value::str("köpek")), ("type", Value::str("root")), ("gloss", Value::str("dog")), ("sense", Value::str(&sen))]);
+    t.create("morph", "mor", &txt, vec![("token", Value::str(&toks[0])), ("pos", Value::str("a1")), ("surface", Value::str("ler")), ("type", Value::str("suffix"))]);
+    t.commit().unwrap();
+
+    let out = export_flextext(&p, &txt).unwrap();
+    let doc = xml::parse(&out).unwrap();
+    let it = &doc.children[0];
+    let find = |n: &XmlNode, name: &str| n.children.iter().find(|c| c.name == name).unwrap().clone();
+    let langs: Vec<_> = find(it, "languages").children.iter().map(|l| (attr(l, "lang").unwrap(), attr(l, "vernacular"))).collect();
+    assert_eq!(langs, [("en".into(), None), ("tr".into(), Some("true".into())), ("de".into(), None)]);
+    let phrases = find(&find(&find(it, "paragraphs"), "paragraph"), "phrases").children;
+    assert_eq!(phrases.len(), 3, "the timed translation is not a sentence of its own");
+    let words: Vec<_> = find(&phrases[0], "words").children.iter().map(|w| items(w)[0].clone()).collect();
+    let w = |k: &str, t: &str| (k.to_string(), "tr".to_string(), t.to_string());
+    assert_eq!(words, [w("txt", "Köpekler"), w("punct", ","), w("txt", "geldi"), w("punct", "!")]);
+    assert!(items(&phrases[0]).contains(&("gls".into(), "de".into(), "Die Hunde kamen!".into())));
+    assert!(items(&phrases[1]).contains(&("gls".into(), "en".into(), "Ali came.".into())));
+    assert!(items(&phrases[2]).contains(&w("txt", "Evet.")));
+    let morphs = find(&find(&phrases[0], "words").children[0], "morphemes").children;
+    assert_eq!(items(&morphs[0]), [w("txt", "köpek"), w("cf", "köpek"), ("gls".into(), "en".into(), "dog".into())]);
+    assert_eq!((attr(&morphs[1], "type"), items(&morphs[1])), (Some("suffix".into()), vec![w("txt", "-ler")]));
+
+    // Nothing changed: nothing is written, not even FLEx's tracks.
+    let ops = |p: &Project| (p.proj.entities_of_kind("tier").unwrap().len(), p.proj.entities_of_kind("segment").unwrap().len(), p.proj.entities_of_kind("morph").unwrap().len());
+    let before = ops(&p);
+    let r = import_flextext(&mut p, &out, "T").unwrap();
+    assert_eq!((r.texts_created, r.phrases_created, r.phrases_skipped, r.phrases_filled, r.phrases_differ.len(), r.commits), (0, 0, 3, 0, 0, 0));
+    assert_eq!(ops(&p), before);
+
+    // In FLEx: the suffix glossed, "geldi" analysed in both sentences, the last one
+    // broken into words and translated, one sentence reworded, one added.
+    let gel = r#"<morphemes><morph type="stem"><item type="txt" lang="tr">gel</item><item type="gls" lang="en">come</item></morph><morph type="suffix"><item type="txt" lang="tr">-di</item><item type="gls" lang="en">PST</item></morph></morphemes>"#;
+    let nodes = |s: &str| s.split('\n').map(str::trim).collect::<String>();
+    let geldi = r#"<item type="txt" lang="tr">geldi</item>"#;
+    let evet = r#"<item type="txt" lang="tr">Evet.</item>"#;
+    let mut back = nodes(&out)
+        .replace(geldi, &format!("{geldi}{gel}"))
+        .replace(r#"<item type="txt" lang="tr">-ler</item>"#, r#"<item type="txt" lang="tr">-ler</item><item type="gls" lang="en">PL</item>"#)
+        .replace(">Ali came.<", ">Ali has come.<");
+    let at = back.find(evet).unwrap() + evet.len();
+    let end = back[at..].find("</phrase>").unwrap() + at;
+    back.replace_range(at..end, r#"<words><word><item type="txt" lang="tr">Evet</item><morphemes><morph type="stem"><item type="txt" lang="tr">evet</item><item type="gls" lang="en">yes</item></morph></morphemes></word><word><item type="punct" lang="tr">.</item></word></words><item type="gls" lang="en">Yes.</item>"#);
+    back = back.replacen("</phrases>", r#"<phrase guid="11111111-0000-4000-8000-000000000001"><words><word><item type="txt" lang="tr">Hayır</item></word></words><item type="gls" lang="en">No.</item></phrase></phrases>"#, 1);
+    let r = import_flextext(&mut p, &back, "T").unwrap();
+    assert_eq!((r.texts_created, r.phrases_created, r.phrases_skipped, r.phrases_filled, r.phrases_differ.clone()), (0, 1, 3, 3, vec!["Ali geldi.".to_string()]));
+    let igt = |p: &Project, seg: &str| -> String {
+        p.proj.members(seg).unwrap().iter().map(|t| p.proj.members(t).unwrap().iter().map(|m| p.proj.field_str(m, "gloss").unwrap().unwrap_or_default()).collect::<Vec<_>>().join("-")).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!((igt(&p, &a), igt(&p, &b), igt(&p, &c)), ("dog-PL come-PST".into(), " come-PST".into(), "yes ".into()));
+    assert_eq!(wugs_flex::languages::translations_of(&p, &c).unwrap()[0].1, "Yes.");
+    assert_eq!(p.proj.entities_of_kind("tier").unwrap().len(), before.0, "the new sentence is on the text's own tracks");
+    let again = import_flextext(&mut p, &back, "T").unwrap();
+    assert_eq!((again.phrases_created, again.phrases_filled, again.commits), (0, 0, 0));
+
+    // A file whose guids FLEx made anew is matched by what each sentence says.
+    let fresh = {
+        let mut s = back.clone();
+        for (i, seg) in [&a, &b, &c].iter().enumerate() {
+            let g = export_flextext(&p, &txt).unwrap();
+            let doc = xml::parse(&g).unwrap();
+            let ph = find(&find(&find(&doc.children[0], "paragraphs"), "paragraph"), "phrases").children[i].clone();
+            assert!(p.proj.members(seg).is_ok());
+            s = s.replace(&attr(&ph, "guid").unwrap(), &format!("22222222-0000-4000-8000-00000000000{i}"));
+        }
+        s
+    };
+    let r = import_flextext(&mut p, &fresh, "T").unwrap();
+    assert_eq!((r.phrases_created, r.phrases_skipped), (0, 4));
+
+    drop(p);
+    fs::remove_dir_all(root.join("cache")).unwrap();
+    let p = Project::open(&root, "prs_Tester").unwrap();
+    assert_eq!(igt(&p, &a), "dog-PL come-PST");
+    fs::remove_dir_all(root).ok();
+}
+
+/// A lexicon made in wugs goes to FLEx and comes back with what was added there.
+#[test]
+fn a_lexicon_from_wugs_goes_to_flex_and_comes_back_fuller() {
+    let (root, mut p) = temp_project();
+    p.set_project_language("Turkish", "nucl1301", "tur").unwrap();
+    let (dog, dog1) = p.add_lexeme("köpek", "dog").unwrap().0;
+    p.set_lexeme_field(&dog, "pos-of-speech", "n").unwrap();
+    p.set_sense_gloss(&dog1, "Hund", Some("de")).unwrap();
+    let (come, _) = p.add_lexeme("gel", "").unwrap().0;
+    let gone = p.add_sense(&dog, "cur").unwrap().0;
+
+    let out = export_lift(&p).unwrap();
+    let doc = xml::parse(&out).unwrap();
+    let entry = doc.children_named("entry").find(|e| e.deep_text().contains("köpek")).unwrap().clone();
+    assert!(is_derived_guid(&attr(&entry, "guid").unwrap()), "FLEx keeps an entry's guid, so it needs one");
+    let sense = entry.child("sense").unwrap();
+    assert!(is_derived_guid(&attr(sense, "id").unwrap()), "FLEx reads a sense's guid from its id");
+    assert_eq!(sense.child("grammatical-info").and_then(|g| attr(g, "value")).as_deref(), Some("n"));
+    let glosses: Vec<_> = sense.children_named("gloss").map(|g| (attr(g, "lang").unwrap(), g.deep_text().trim().to_string())).collect();
+    assert_eq!(glosses, [("en".to_string(), "dog".to_string()), ("de".to_string(), "Hund".to_string())]);
+    assert_eq!(attr(&entry.child("lexical-unit").unwrap().children[0], "lang").as_deref(), Some("tr"));
+
+    p.delete_sense(&gone).unwrap();
+    let r = import_lift(&mut p, &out).unwrap();
+    assert_eq!((r.entries_created, r.entries_skipped, r.entries_filled, r.senses_created, r.commits), (0, 2, 0, 0, 0), "a deleted sense stays deleted");
+
+    // As FLEx writes them back: its ids, "gel" glossed with a category, a third sense
+    // of "köpek", a definition, an example, and one gloss reworded.
+    let g = |id: &str| attr(&doc.children_named("entry").find(|e| attr(e, "guid").as_deref() == Some(id)).unwrap().clone(), "guid").unwrap();
+    let (gd, gc) = (g(&attr(&entry, "guid").unwrap()), doc.children_named("entry").find(|e| e.deep_text().contains("gel")).map(|e| attr(e, "guid").unwrap()).unwrap());
+    let sd = attr(sense, "id").unwrap();
+    let sc = doc.children_named("entry").find(|e| attr(e, "guid").as_deref() == Some(&gc)).and_then(|e| e.child("sense")).and_then(|s| attr(s, "id")).unwrap();
+    let flex = |dog: &str| format!(r#"<?xml version="1.0" encoding="UTF-8"?><lift producer="SIL.FLEx" version="0.13">
+      <entry id="köpek_{gd}" guid="{gd}"><lexical-unit><form lang="tr"><text>köpek</text></form></lexical-unit>
+        <sense id="dog_{sd}"><grammatical-info value="n"/><gloss lang="en"><text>{dog}</text></gloss><gloss lang="de"><text>Hund</text></gloss><definition><form lang="en"><text>A tame canine.</text></form></definition><example><form lang="tr"><text>Köpek geldi.</text></form></example></sense>
+        <sense id="hound_33333333-0000-4000-8000-000000000001"><gloss lang="en"><text>hound</text></gloss></sense></entry>
+      <entry id="gel_{gc}" guid="{gc}"><lexical-unit><form lang="tr"><text>gel</text></form></lexical-unit>
+        <sense id="come_{sc}"><grammatical-info value="v"/><gloss lang="en"><text>come</text></gloss><gloss lang="de"><text>kommen</text></gloss></sense></entry></lift>"#);
+    let r = import_lift(&mut p, &flex("dog")).unwrap();
+    assert_eq!((r.entries_created, r.entries_skipped, r.entries_filled, r.senses_created, r.examples_created), (0, 2, 2, 1, 1));
+    assert!(r.entries_differ.is_empty());
+    let f = |p: &Project, id: &str, field: &str| p.proj.field_str(id, field).unwrap().unwrap_or_default();
+    assert_eq!((f(&p, &dog1, "definition"), f(&p, &come, "pos-of-speech")), ("A tame canine.".into(), "v".into()));
+    let of = |p: &Project, lex: &str| p.proj.ordered_children("lexeme", lex, "sense").unwrap();
+    assert_eq!(of(&p, &dog).iter().map(|s| f(&p, s, "gloss")).collect::<Vec<_>>(), ["dog", "hound"]);
+    let c = of(&p, &come)[0].clone();
+    assert_eq!((f(&p, &c, "gloss"), f(&p, &c, "gloss:de")), ("come".into(), "kommen".into()));
+    let r = import_lift(&mut p, &flex("hound dog")).unwrap();
+    assert_eq!((r.entries_filled, r.entries_differ.clone(), r.commits), (0, vec!["köpek".to_string()], 0), "what is here stays, and is said");
+    let own = export_lift(&p).unwrap();
+    let r = import_lift(&mut p, &own).unwrap();
+    assert_eq!((r.entries_created, r.commits, r.entries_differ.len()), (0, 0, 0));
+    fs::remove_dir_all(root).ok();
+}
+
+/// FLEx keeps a category on each sense, wugs one on the entry.
+#[test]
+fn categories_come_in_from_flex_and_go_back_out() {
+    let (root, mut p) = temp_project();
+    let sense = |id: &str, pos: &str| format!(r#"<sense id="{id}"><grammatical-info value="{pos}"/><gloss lang="en"><text>{id}</text></gloss></sense>"#);
+    let lift = format!(r#"<lift version="0.13"><entry id="run"><lexical-unit><form lang="en"><text>run</text></form></lexical-unit>{}{}{}</entry></lift>"#, sense("a", "Verb"), sense("b", "Noun"), sense("c", "Verb"));
+    import_lift(&mut p, &lift).unwrap();
+    let lex = p.proj.entities_of_kind("lexeme").unwrap()[0].clone();
+    assert_eq!(p.proj.field_str(&lex, "pos-of-speech").unwrap().as_deref(), Some("Verb"));
+    let out = |p: &Project| -> Vec<Option<String>> {
+        let doc = xml::parse(&export_lift(p).unwrap()).unwrap();
+        doc.children[0].children_named("sense").map(|s| s.child("grammatical-info").and_then(|g| attr(g, "value"))).collect()
+    };
+    let some = |v: [&str; 3]| v.map(|s| Some(s.to_string())).to_vec();
+    assert_eq!(out(&p), some(["Verb", "Noun", "Verb"]));
+    p.set_lexeme_field(&lex, "pos-of-speech", "v").unwrap();
+    assert_eq!(out(&p), some(["v", "Noun", "v"]), "the noun sense is still a noun");
+    fs::remove_dir_all(root).ok();
+}
+
+/// A segment nobody had written down here, written and glossed in FLEx.
+#[test]
+fn an_empty_segment_takes_its_sentence_from_flex() {
+    let (root, mut p) = temp_project();
+    let utt = p.add_tier("utterance", "time-aligned", Some("transcription"), None).unwrap().0;
+    let txt = p.create_text("One").unwrap();
+    let a = p.add_segment(&txt, &utt, 0, Some(0.0), Some(1000.0), "").unwrap().0;
+    let out = export_flextext(&p, &txt).unwrap();
+    let words = r#"<words><word><item type="txt" lang="en">six</item><morphemes><morph type="stem"><item type="txt" lang="en">six</item><item type="gls" lang="en">6</item></morph></morphemes></word></words>"#;
+    let i = out.find("<words").unwrap();
+    let j = out.find("</phrase>").unwrap();
+    let r = import_flextext(&mut p, &format!("{}{words}{}", &out[..i], &out[j..]), "T").unwrap();
+    assert_eq!((r.phrases_filled, r.phrases_differ.len(), r.phrases_created), (1, 0, 0));
+    assert_eq!(p.proj.field_str(&a, "content").unwrap().as_deref(), Some("six"));
+    assert_eq!(p.proj.members(&p.proj.members(&a).unwrap()[0]).unwrap().len(), 1);
+    fs::remove_dir_all(root).ok();
+}

@@ -140,6 +140,33 @@ def a_text_fixed_in_elan_comes_back_once(app, files):
 
 
 @step
+def a_text_glossed_in_flex_comes_back_glossed(app, files):
+    text, before = app.run("const T = store.getState().texts.find((t) => t.title.startsWith('Counting')); const e = await api.exportText({ textId: T.id, format: 'flextext', folder: args[0] }); return [e.path, (await api.getText({ textId: T.id })).segments.length];", str(files))
+    flex = Path(text)
+    xml = flex.read_text(encoding="utf-8")
+    check('vernacular="true"' in xml and 'type="gls"' in xml and 'lang="und"' not in xml, xml[:3000])
+    lines, segments = app.run("const r = await api.importFile({ path: args[0] }); await store.refreshAll(); return [r.lines, (await api.getText({ textId: r.text })).segments.length];", text)
+    check(segments == before and not any("not the same" in x or "got what" in x for x in lines), lines)
+    # The sentence left empty in the tutorial, written, glossed and translated elsewhere.
+    empty = "<phrase" + xml.rsplit("<phrase", 1)[1]
+    head, tail = empty.split(">", 1)
+    done = head + '><words><word><item type="txt" lang="en">sɪks</item></word></words>' + tail[tail.index("</phrase>"):]
+    flex.write_text(xml.replace(empty, done), encoding="utf-8")
+    lines = app.run("const r = await api.importFile({ path: args[0] }); await store.refreshAll(); return r.lines;", text)
+    check(any("got what the file adds" in x for x in lines), lines)
+
+    lift = app.run("const e = await api.exportLexicon({ format: 'lift', folder: args[0] }); return e.path;", str(files))
+    lexicon = Path(lift)
+    xml = lexicon.read_text(encoding="utf-8")
+    end = xml.index("</sense>") + len("</sense>")
+    lexicon.write_text(xml[:end] + '<sense id="new_33333333-0000-4000-8000-000000000001"><gloss lang="en"><text>from FLEx</text></gloss></sense>' + xml[end:], encoding="utf-8")
+    count = "(await api.lexiconList({ query: '' })).reduce((n, e) => [n[0] + 1, n[1] + e.glosses.length], [0, 0])"
+    was = app.run(f"return {count};")
+    lines, now = app.run(f"const r = await api.importFile({{ path: args[0] }}); await store.refreshAll(); return [r.lines, {count}];", lift)
+    check(now == [was[0], was[1] + 1], f"{was} became {now}: {lines}")
+
+
+@step
 def ready_made_corpora_come_in(app, files):
     app.run("await api.importFile({ path: args[0] }); await store.refreshAll();", str(files / "ours.txt"))
     seen, lines, ticks = app.run(

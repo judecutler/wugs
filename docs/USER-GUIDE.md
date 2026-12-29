@@ -1079,6 +1079,17 @@ You can go back and forth with one file as often as you like. The words, morphs 
 
 Files exported before this version say less about themselves. Their annotations are matched by track and times, and one that differs is left as it is here.
 
+### Work on a text or the lexicon in FLEx and bring it back
+
+First give the project its language (**Import and export**, the Language row): FLEx matches a file to its writing systems by that code. Then export the text as FLEx (.flextext) and the lexicon as LIFT, and import them in FLEx. FLEx may ask to add the language; answer yes.
+
+When you export from FLEx again and import the file here, it goes back into the same text and the same entries, and wugs takes what was missing here:
+
+- in a text: sentences not written down yet, the morphs and glosses of words nobody had glossed, glosses left empty, and translations. Sentences added in FLEx are added.
+- in the lexicon: new senses, and any gloss, definition, category, citation form, example, semantic domain, pronunciation or variant an entry did not have. Entries added in FLEx are added.
+
+What you already have here never changes. When the file says something else, the message names the first such phrase or entry, so you can compare the two and settle it by hand. What you deleted here stays deleted.
+
 ### Glossing kept in ELAN tiers
 
 When the file keeps its glossing in tiers of its own (a tier of words under the sentences, often a tier of morphs under the words and a tier of glosses on the morphs or the words, as Toolbox, FLEx and many ELAN templates lay them out), the message offers **Read as glossing**. wugs then makes those words and morphs the text's glossing, so they show in the Gloss panel, the Interlinear tab and the corpus tools, and takes the tiers away. A part-of-speech tier or a second gloss tier on the words or morphs is kept on each word or morph. An ELAN export writes the glossing back as tiers of its own (`utterance words`, `utterance morphs`, `utterance glosses`), with each kept tier under its words or morphs again by its own name. Words timed in their own tier (Time_Subdivision) keep their order but not their times, so leave the tiers as they are if you need those times on the Timeline. **Find an action** → **Read glossing from the text's ELAN tiers** offers the same for the text on screen. Importing the file again brings nothing back.
